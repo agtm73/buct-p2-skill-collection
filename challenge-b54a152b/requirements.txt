@@ -1,0 +1,1 @@
+# No third-party dependencies. The Skill uses only the provided task materials.

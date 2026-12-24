@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0",
+  "case_id": "REPLACE_FROM_CASE",
+  "source_image": "RESOLVED_REAL_INPUT_PATH",
+  "source_sha256": "COMPUTE_FROM_SOURCE_BYTES",
+  "labels": [
+    {
+      "label_id": "label_stable_id",
+      "object_id": "CASE_DEFINED_OBJECT_ID",
+      "source_text": "EXACT_OLD_TEXT_OR_EMPTY_IF_NOT_PRESENT",
+      "target": {
+        "language": "zh | en | bilingual",
+        "translations": {
+          "zh": "EXACT_CASE_CHINESE_IF_REQUESTED",
+          "en": "EXACT_CASE_ENGLISH_IF_REQUESTED"
+        },
+        "codepoints": {
+          "zh": ["U+REPLACE_WITH_ACTUAL_CODEPOINT"],
+          "en": ["U+0052", "U+0065", "U+0070", "U+006C", "U+0061", "U+0063", "U+0065"]
+        },
+        "lines": ["EXACT_CHINESE_LINE_IF_REQUESTED", "EXACT_ENGLISH_LINE_IF_REQUESTED"]
+      },
+      "rendered_observation": {
+        "status": "not_run | fail | pass",
+        "lines": ["FILL_ONLY_BY_READING_ACTUAL_RENDERED_LABEL"],
+        "notes": "RECORD_SPECIFIC_CHARACTER_OR_LAYOUT_ISSUES"
+      }
+    }
+  ]
+}

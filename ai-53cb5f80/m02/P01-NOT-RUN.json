@@ -1,0 +1,19 @@
+{
+  "case_id": "P01",
+  "result": {
+    "judgments": []
+  },
+  "evidence": [
+    {
+      "type": "missing_input",
+      "expected_file": "P01_公开开发案例.docx",
+      "expected_sha256": "cf3759a7a6bd57a1d3414aa4650bd21d4221ec0e64458566d0c336562c9f9791",
+      "candidate_list": "not_available_in_current_workspace"
+    }
+  ],
+  "status": "无法判断",
+  "uncertainties": [
+    "P01 public development Word, candidate list, anchors and reference judgments were not supplied; no model run or candidate judgments have occurred.",
+    "This file records the data gap only and is not a valid completed M02 submission. Fixed C01-C03 were also not run."
+  ]
+}

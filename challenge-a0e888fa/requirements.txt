@@ -1,0 +1,2 @@
+# Python >= 3.9; standard library only. No pip packages are required.
+# Fixed UTC offsets work everywhere. IANA timezone names require the host zoneinfo database.

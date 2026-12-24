@@ -1,0 +1,19 @@
+{
+  "case_id": "P01",
+  "result": {
+    "passages": []
+  },
+  "evidence": [
+    {
+      "type": "missing_input",
+      "expected_file": "P01_公开开发案例.docx",
+      "expected_sha256": "a82d8c8c997433c4412b75629ae0f5e670176261899b09e1a215f74537dc939f",
+      "state": "not_available_in_current_workspace"
+    }
+  ],
+  "status": "无法判断",
+  "uncertainties": [
+    "P01 public development Word and accompanying materials were not supplied; no model run, replacement passages, fidelity review, or official C01-C03 execution has occurred.",
+    "This file records the data gap only and is not a valid completed M02 submission."
+  ]
+}

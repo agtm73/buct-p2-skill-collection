@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0",
+  "case_id": "REPLACE_FROM_CASE",
+  "required_language_versions": ["bilingual"],
+  "outputs": [
+    {
+      "output_path": "CONTRACT_REQUIRED_RELATIVE_IMAGE",
+      "language_version": "bilingual",
+      "width_px": 1200,
+      "height_px": 800,
+      "coordinate_rule": "bbox=[x,y,width,height], origin=top-left",
+      "labels": [
+        {
+          "label_id": "label_stable_id",
+          "bbox": [60, 50, 420, 100],
+          "font_family": "ACTUALLY_AVAILABLE_FONT_WITH_ALL_GLYPHS",
+          "font_size_px": 28,
+          "line_height_px": 36,
+          "glyph_support_verified": false,
+          "alignment": "left",
+          "contrast_rule": "VERIFY_ON_ACTUAL_BACKGROUND"
+        }
+      ]
+    }
+  ]
+}

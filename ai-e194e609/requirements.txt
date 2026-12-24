@@ -1,0 +1,1 @@
+# Python 3.10+; OOXML inventory and structural validation use only the standard library.

@@ -1,0 +1,10 @@
+{
+  "case_id": "UNSET",
+  "run_status": "not_run",
+  "input_path": null,
+  "executed_at": null,
+  "network": "not_used",
+  "tools": [],
+  "actual_steps": [],
+  "unfinished": "Template only; no public case materials have been read or run."
+}

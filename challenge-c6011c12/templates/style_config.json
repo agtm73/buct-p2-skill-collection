@@ -1,0 +1,41 @@
+{
+  "schema_version": "1.0",
+  "style_version": "v001",
+  "source_references": [
+    {
+      "path": "RESOLVED_REAL_REFERENCE_PATH",
+      "sha256": "COMPUTE_FROM_REFERENCE_BYTES"
+    }
+  ],
+  "palette": {
+    "process_primary": "#3569A8",
+    "process_secondary": "#74A892",
+    "text_primary": "#1D2733",
+    "background": "#FFFFFF"
+  },
+  "typography": {
+    "label": {
+      "font_family": "VERIFY_INSTALLED_FONT",
+      "font_size_px": 24,
+      "font_weight": 400,
+      "line_height": 1.2,
+      "color_token": "text_primary"
+    }
+  },
+  "object_styles": {
+    "CASE_DEFINED_OBJECT_ROLE": {
+      "asset_id": "asset_stable_id",
+      "fill_token": "process_primary",
+      "stroke_token": "text_primary",
+      "stroke_width_px": 2,
+      "icon_rule": "REUSE_CONFIRMED_ICON_WITHOUT_SEMANTIC_CHANGE",
+      "relative_scale": 1.0
+    }
+  },
+  "series_rules": {
+    "preserve_orientation": true,
+    "preserve_node_counts": true,
+    "preserve_scientific_labels": true,
+    "reuse_confirmed_asset_ids": true
+  }
+}

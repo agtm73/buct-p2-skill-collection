@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.0",
+  "case_id": "REPLACE_FROM_CASE",
+  "versions": [
+    {
+      "version_id": "v000",
+      "path_base": "input | output",
+      "path": "RESOLVED_REAL_INPUT_OR_RELATIVE_OUTPUT_PATH",
+      "sha256": "COMPUTE_FROM_VERSION_BYTES",
+      "width_px": 0,
+      "height_px": 0,
+      "parent_version": null,
+      "created_by_round": null,
+      "status": "accepted | candidate | rejected"
+    },
+    {
+      "version_id": "v001",
+      "path_base": "output",
+      "path": "round_001_actual_output.png",
+      "sha256": "COMPUTE_AFTER_WRITE",
+      "width_px": 0,
+      "height_px": 0,
+      "parent_version": "v000",
+      "created_by_round": "r001",
+      "status": "candidate | accepted | rejected"
+    }
+  ]
+}

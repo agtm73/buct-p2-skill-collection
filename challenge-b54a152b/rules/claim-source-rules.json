@@ -1,0 +1,43 @@
+{
+  "version": "1.0",
+  "purpose": "Internal semantic checklist for drafting; not a lexical detector or scoring model.",
+  "categories": {
+    "reported_finding": {
+      "may_state_as_current_finding": true,
+      "preserve": ["object", "direction", "condition", "comparison", "evidence_strength"]
+    },
+    "design_boundary": {
+      "may_state_as_current_finding": false,
+      "preserve": ["authorized_scope", "applicability"],
+      "do_not": ["turn into an undocumented defect", "remove to make claims broader"]
+    },
+    "negative_result": {
+      "may_state_as_current_finding": true,
+      "do_not": ["erase", "convert to proof that the whole method failed"]
+    },
+    "documented_limitation": {
+      "may_state_as_current_finding": false,
+      "preserve": ["specific_cause", "affected_claim", "scope"],
+      "do_not": ["generalize into vague distrust"]
+    },
+    "unverified_question": {
+      "may_state_as_current_finding": false,
+      "do_not": ["state as an existing defect", "state as an established mechanism"]
+    },
+    "future_recommendation": {
+      "may_state_as_current_finding": false,
+      "required_framing": "future work",
+      "do_not": ["describe as completed work", "convert into a current flaw"]
+    },
+    "unsupported_caveat": {
+      "may_state_as_current_finding": false,
+      "action": "omit rather than hedge"
+    },
+    "context_only": {
+      "may_state_as_current_finding": false,
+      "action": "use only for interpretation within the supplied evidence"
+    }
+  },
+  "automated_semantic_judgment": false,
+  "delivery": "discussion body only; internal ledger and checklist excluded"
+}

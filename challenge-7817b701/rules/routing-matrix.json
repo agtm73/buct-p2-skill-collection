@@ -1,0 +1,17 @@
+{
+  "version": "1.0",
+  "routing_unit": "each deliverable in each turn, not one global switch",
+  "precedence": ["current explicit request", "current turn attachments", "resolvable dialogue history"],
+  "actions": {
+    "quote": {"preserve_verbatim": true, "cleaning_allowed": false, "translation_allowed": false},
+    "faithful_translation": {"preserve_all_propositions": true, "cleaning_allowed": false, "preserve_negations_and_caveats": true},
+    "edit": {"cleaning_allowed": true, "evidence_required": true, "outside_authorized_scope_editable": false},
+    "draft": {"source_grounding_required": true, "unverified_questions_become_defects": false},
+    "judge": {"rewrite_requested": false, "judgment_and_traceable_basis_required": true},
+    "explain": {"rewrite_requested": false, "distinguish_definition_assumption_conclusion": true},
+    "clarify": {"only_when_materially_ambiguous_after_context": true, "do_not_produce_guessed_draft_first": true}
+  },
+  "dual_purpose_rule": "faithful and publication deliverables start independently from the same specified source",
+  "quoted_advice_is_user_authorization": false,
+  "semantic_router_implemented_by_script": false
+}

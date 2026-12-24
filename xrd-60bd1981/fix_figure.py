@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""Conservative repair of the contracted two-panel XRD SVG package.
+
+Usage: python -X utf8 fix_figure.py PACKAGE_DIR OUTPUT_DIR
+Only annotations/layout properties covered by data.json or the explicit journal
+rules are changed. Experimental path geometry is never regenerated.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import subprocess
+import sys
+import unicodedata
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+SVG = "http://www.w3.org/2000/svg"
+ET.register_namespace("", SVG)
+ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+SUB = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
+FORMULA = re.compile(r"^(?:[A-Z][a-z]?\d*)+(?:[·](?:[A-Z][a-z]?\d*)+)*$")
+NUMBER = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
+
+
+def local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def norm_text(value: str) -> str:
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value)).strip()
+
+
+def group_text(group: ET.Element) -> str:
+    texts = [e for e in group.iter() if local(e.tag) == "text"]
+    return "".join("".join(t.itertext()) for t in texts).strip()
+
+
+def replace_group_text(group: ET.Element, value: str) -> None:
+    """Replace text content without adding/removing text or tspan elements."""
+    texts = [e for e in group.iter() if local(e.tag) == "text"]
+    if not texts:
+        return
+    first = texts[0]
+    for node in first.iter():
+        node.text = None
+        if node is not first and node.tail and node.tail.strip():
+            node.tail = None
+    for extra in texts[1:]:
+        for node in extra.iter():
+            node.text = None
+    first.text = value
+
+
+def format_formula(value: str) -> str:
+    value = value.strip()
+    if FORMULA.fullmatch(value) and any(c.isdigit() for c in value):
+        return value.translate(SUB)
+    return value
+
+
+def format_card(value: str) -> str:
+    value = value.strip()
+    match = re.match(r"^(\S+)(.*)$", value)
+    if match:
+        return format_formula(match.group(1)) + match.group(2)
+    return value
+
+
+def style_map(element: ET.Element) -> dict[str, str]:
+    result = {}
+    for item in element.get("style", "").split(";"):
+        if ":" in item:
+            key, value = item.split(":", 1)
+            result[key.strip().lower()] = value.strip()
+    return result
+
+
+def presentation(element: ET.Element, prop: str, stop: ET.Element) -> str | None:
+    current: ET.Element | None = element
+    while current is not None:
+        if prop in current.attrib:
+            return current.get(prop)
+        value = style_map(current).get(prop)
+        if value is not None:
+            return value
+        if current is stop:
+            break
+        # ElementTree has no parent pointers; callers normally pass the group itself
+        # or a direct child. Group-level inheritance is handled by group_presentation.
+        break
+    return None
+
+
+def group_presentation(group: ET.Element, prop: str) -> str | None:
+    if prop in group.attrib:
+        return group.get(prop)
+    return style_map(group).get(prop)
+
+
+def effective(element: ET.Element, group: ET.Element, prop: str) -> str | None:
+    own = presentation(element, prop, group)
+    return own if own is not None else group_presentation(group, prop)
+
+
+def set_style_property(element: ET.Element, prop: str, value: str) -> None:
+    # Presentation attributes take precedence over this element's style declaration
+    # only when the declaration is absent, so update both consistently.
+    if prop in element.attrib:
+        element.set(prop, value)
+    styles = style_map(element)
+    if prop in styles:
+        styles[prop] = value
+        element.set("style", ";".join(f"{k}:{v}" for k, v in styles.items()))
+    if prop not in element.attrib and prop not in styles:
+        element.set(prop, value)
+
+
+def drawable_elements(group: ET.Element) -> list[ET.Element]:
+    kinds = {"path", "line", "polyline", "polygon", "rect", "circle", "ellipse", "text", "tspan"}
+    return [e for e in group.iter() if local(e.tag) in kinds]
+
+
+def canonical_color(group: ET.Element) -> str | None:
+    for prop in ("stroke", "fill"):
+        value = group_presentation(group, prop)
+        if value and value.lower() not in {"none", "transparent", "inherit"}:
+            return value
+    for element in drawable_elements(group):
+        for prop in (("fill", "stroke") if local(element.tag) in {"text", "tspan"} else ("stroke", "fill")):
+            value = presentation(element, prop, group)
+            if value and value.lower() not in {"none", "transparent", "inherit", "currentcolor"}:
+                return value
+    return None
+
+
+def color_tuple(value: str | None) -> tuple | str | None:
+    if not value:
+        return None
+    value = value.strip().lower()
+    names = {"black": "#000000", "white": "#ffffff", "red": "#ff0000", "blue": "#0000ff",
+             "green": "#008000", "orange": "#ffa500", "purple": "#800080", "gray": "#808080",
+             "grey": "#808080", "cyan": "#00ffff", "magenta": "#ff00ff"}
+    value = names.get(value, value)
+    if re.fullmatch(r"#[0-9a-f]{3}", value):
+        value = "#" + "".join(c * 2 for c in value[1:])
+    if re.fullmatch(r"#[0-9a-f]{6}", value):
+        return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))
+    match = re.fullmatch(r"rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", value)
+    if match:
+        return tuple(int(x) for x in match.groups())
+    return value
+
+
+def same_color(a: str | None, b: str | None) -> bool:
+    return color_tuple(a) == color_tuple(b)
+
+
+def recolor(group: ET.Element, color: str) -> bool:
+    changed = False
+    for element in drawable_elements(group):
+        kind = local(element.tag)
+        props = ("fill",) if kind in {"text", "tspan"} else ("stroke",)
+        for prop in props:
+            old = effective(element, group, prop)
+            if old and old.lower() in {"none", "transparent"}:
+                continue
+            if not same_color(old, color):
+                set_style_property(element, prop, color)
+                changed = True
+    # Also update group declarations so future children inherit the corrected color.
+    for prop in ("stroke", "fill"):
+        old = group_presentation(group, prop)
+        if old and old.lower() not in {"none", "transparent"} and not same_color(old, color):
+            set_style_property(group, prop, color)
+            changed = True
+    return changed
+
+
+def font_size(group: ET.Element, text: ET.Element) -> tuple[float, str] | None:
+    value = effective(text, group, "font-size")
+    if not value:
+        return None
+    match = re.fullmatch(r"\s*([0-9.]+)\s*([a-zA-Z]*)\s*", value)
+    if not match:
+        return None
+    try:
+        return float(match.group(1)), match.group(2)
+    except ValueError:
+        return None
+
+
+def expected_tick_text(value: float) -> str:
+    if abs(value) < 5e-10:
+        value = 0.0
+    return f"{value:.10g}"
+
+
+class Repair:
+    def __init__(self, root: ET.Element, data: dict):
+        self.root = root
+        self.data = data
+        self.groups = {e.get("id"): e for e in root.iter() if e.get("id")}
+        self.issues: dict[str, dict[str, object]] = {}
+
+    def record(self, element: str, problem: str, fix: str) -> None:
+        if element not in self.issues:
+            self.issues[element] = {"element": element, "problem": [], "fix": []}
+        self.issues[element]["problem"].append(problem)
+        self.issues[element]["fix"].append(fix)
+
+    def text_check(self, element_id: str, expected: str, kind: str) -> None:
+        group = self.groups.get(element_id)
+        if group is None:
+            return
+        desired = format_card(expected) if kind == "card" else (format_formula(expected) if kind in {"name", "legend"} else expected)
+        actual = group_text(group)
+        content_bad = norm_text(actual) != norm_text(expected)
+        formula_bad = kind in {"name", "legend", "card"} and actual != desired and norm_text(actual) == norm_text(expected)
+        if content_bad or formula_bad:
+            replace_group_text(group, desired)
+            if content_bad:
+                self.record(element_id, f"文字与 data.json 不一致（原值：{actual!r}）", f"按 data.json 修正为 {desired!r}")
+            else:
+                self.record(element_id, "化学式计量数未使用下标", "仅将化学式计量数改为下标，卡片编号保持基线")
+
+    def ticks_check(self, panel: str, limits: list[float]) -> None:
+        if len(limits) != 2:
+            return
+        pattern = re.compile(rf"^xtick-{re.escape(panel)}(\d+)$")
+        indexed = []
+        for element_id, group in self.groups.items():
+            match = pattern.match(element_id)
+            if match:
+                indexed.append((int(match.group(1)), element_id, group))
+        indexed.sort()
+        if len(indexed) < 2:
+            return
+        lo, hi = map(float, limits)
+        for index, (_, element_id, group) in enumerate(indexed):
+            expected = lo + (hi - lo) * index / (len(indexed) - 1)
+            actual = norm_text(group_text(group))
+            try:
+                valid = NUMBER.fullmatch(actual) is not None and math.isclose(float(actual), expected, rel_tol=0, abs_tol=1e-7)
+            except ValueError:
+                valid = False
+            if not valid:
+                value = expected_tick_text(expected)
+                replace_group_text(group, value)
+                self.record(element_id, f"横轴刻度与 data.json 的 x_range 及线性等距位置不一致（原值：{actual!r}）", f"修正为 {value}")
+
+    def colors_check(self) -> None:
+        samples = self.data.get("samples", [])
+        for i, _sample in enumerate(samples, 1):
+            anchor = self.groups.get(f"curve-a{i}") or self.groups.get(f"curve-b{i}")
+            if anchor is None:
+                continue
+            color = canonical_color(anchor)
+            if not color:
+                continue
+            for prefix in (f"curve-b{i}", f"leghandle-{i}", f"sticks-{i}", f"name-{i}", f"legend-{i}", f"card-{i}"):
+                group = self.groups.get(prefix)
+                if group is None:
+                    continue
+                if recolor(group, color):
+                    self.record(prefix, "颜色与同一样品在分图 (a) 中的曲线不一致", f"统一为同一样品曲线颜色 {color}，不改变几何坐标")
+
+    def fonts_check(self) -> None:
+        for element_id, group in self.groups.items():
+            texts = [e for e in group.iter() if local(e.tag) == "text"]
+            for text in texts:
+                nodes = [text] + [e for e in text.iter() if local(e.tag) == "tspan" and ("font-size" in e.attrib or "font-size" in style_map(e))]
+                for node in nodes:
+                    size = font_size(group, node)
+                    if size is None:
+                        continue
+                    value, _unit = size
+                    if 6.0 <= value <= 8.0:
+                        continue
+                    # A true chemical subscript may be smaller. PDF numbers may not use this exception.
+                    smaller_chemical = value < 6.0 and any(
+                        local(t.tag) == "tspan" and (t.get("baseline-shift", "").lower() in {"sub", "subscript"})
+                        and not re.search(r"PDF|#|-", "".join(t.itertext()), re.I)
+                        for t in text.iter()
+                    ) and not element_id.startswith("card-")
+                    if smaller_chemical:
+                        continue
+                    # Explicitly set only offending text nodes, not every descendant.
+                    set_style_property(node, "font-size", "7pt")
+                    self.record(element_id, f"文字字号 {value:g} 不在 6–8 pt 要求内", "将该文字设为 7 pt；保留文字内容和位置")
+
+    def card_baseline_check(self) -> None:
+        for element_id, group in self.groups.items():
+            if not element_id.startswith("card-"):
+                continue
+            for text in [e for e in group.iter() if local(e.tag) == "text"]:
+                for tspan in [e for e in text.iter() if local(e.tag) == "tspan"]:
+                    content = "".join(tspan.itertext())
+                    shift = tspan.get("baseline-shift", "").lower()
+                    if shift in {"sub", "subscript"} and re.search(r"PDF|#|\d+-\d+", content, re.I):
+                        tspan.set("baseline-shift", "baseline")
+                        if "font-size" in tspan.attrib:
+                            del tspan.attrib["font-size"]
+                        self.record(element_id, "PDF 卡片编号被设为下标", "恢复卡片编号基线并继承正文字号")
+
+    def run(self) -> list[dict]:
+        samples = self.data.get("samples", [])
+        for i, sample in enumerate(samples, 1):
+            name = str(sample.get("name", ""))
+            self.text_check(f"name-{i}", name, "name")
+            self.text_check(f"legend-{i}", name, "legend")
+            for j, peak in enumerate(sample.get("peaks", []), 1):
+                self.text_check(f"plabel-{i}-{j}", f"{float(peak):.1f}", "peak")
+            card = sample.get("card")
+            if isinstance(card, dict) and card.get("name") is not None:
+                self.text_check(f"card-{i}", str(card["name"]), "card")
+        for panel in ("a", "b"):
+            panel_data = self.data.get("panels", {}).get(panel, {})
+            if isinstance(panel_data, dict) and "x_range" in panel_data:
+                self.ticks_check(panel, panel_data["x_range"])
+        self.colors_check()
+        self.card_baseline_check()
+        self.fonts_check()
+        ordered = []
+        for item in self.issues.values():
+            ordered.append({"element": item["element"], "problem": "；".join(item["problem"]), "fix": "；".join(item["fix"])})
+        return ordered
+
+
+def svg_aspect(root: ET.Element) -> float:
+    def length(value: str | None) -> float | None:
+        if not value:
+            return None
+        match = re.match(r"([0-9.]+)", value)
+        return float(match.group(1)) if match else None
+    width, height = length(root.get("width")), length(root.get("height"))
+    if width and height and width > 0 and height > 0:
+        return height / width
+    viewbox = root.get("viewBox", "").replace(",", " ").split()
+    if len(viewbox) == 4:
+        w, h = float(viewbox[2]), float(viewbox[3])
+        if w > 0 and h > 0:
+            return h / w
+    return 0.65
+
+
+def export_png(svg_path: Path, png_path: Path, source_package: Path, root: ET.Element, width_cm: float, dpi: int = 300) -> str:
+    """Render the repaired SVG itself, then enforce physical dimensions and DPI metadata."""
+    target_w = max(1, round(width_cm / 2.54 * dpi))
+    target_h = max(1, round(target_w * svg_aspect(root)))
+    tool = source_package / "tools" / "svg2png.py"
+    errors = []
+    if tool.is_file():
+        try:
+            proc = subprocess.run([sys.executable, str(tool), str(svg_path), str(png_path), str(dpi)],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=55, check=False)
+            if proc.returncode != 0:
+                errors.append(proc.stderr.decode("utf-8", "replace")[-500:])
+        except Exception as exc:
+            errors.append(str(exc))
+    try:
+        from PIL import Image
+        if png_path.is_file():
+            with Image.open(png_path) as image:
+                # Re-rendering below is preferable to resampling if the reference tool
+                # chose different physical dimensions; otherwise just normalize metadata.
+                if image.size == (target_w, target_h):
+                    image.save(png_path, dpi=(dpi, dpi))
+                    return "input tools/svg2png.py"
+        errors.append("reference exporter dimensions differ or output missing")
+    except Exception as exc:
+        errors.append(str(exc))
+    try:
+        import fitz
+        from PIL import Image
+        document = fitz.open("svg", svg_path.read_bytes())
+        pdf = fitz.open("pdf", document.convert_to_pdf())
+        page = pdf[0]
+        matrix = fitz.Matrix(target_w / page.rect.width, target_h / page.rect.height)
+        pix = page.get_pixmap(matrix=matrix, alpha=False)
+        mode = "RGB" if pix.n == 3 else "RGBA"
+        image = Image.frombytes(mode, (pix.width, pix.height), pix.samples)
+        if image.mode != "RGB":
+            image = image.convert("RGB")
+        if image.size != (target_w, target_h):
+            image = image.resize((target_w, target_h), Image.Resampling.LANCZOS)
+        image.save(png_path, dpi=(dpi, dpi))
+        return "PyMuPDF fallback"
+    except Exception as exc:
+        errors.append(str(exc))
+        raise RuntimeError("SVG to PNG export failed: " + " | ".join(errors)) from exc
+
+
+def inspect_input_png(path: Path, width_cm: float) -> tuple[str, str] | None:
+    try:
+        from PIL import Image
+        with Image.open(path) as image:
+            dpi = image.info.get("dpi")
+            if not dpi:
+                return "figure.png 缺少有效 dpi 元数据", "从修复后的 figure.svg 以 300 dpi 重新导出并写入 dpi 元数据"
+            xdpi = float(dpi[0])
+            expected = width_cm / 2.54 * xdpi
+            if xdpi < 299.5:
+                return f"PNG 分辨率为 {xdpi:g} dpi，低于 300 dpi", "从修复后的 figure.svg 以 300 dpi 重新导出"
+            if abs(image.width - expected) > max(1.0, expected * 0.002):
+                return f"PNG 像素宽度与 dpi、width_cm={width_cm:g} 不一致", "按 width_cm 和 300 dpi 从修复后的 figure.svg 重新导出"
+    except Exception as exc:
+        return f"输入 PNG 无法检查（{exc}）", "从修复后的 figure.svg 以 300 dpi 重新导出"
+    return None
+
+
+def write_result(out: Path, status: str, issues: list[dict], **extra: object) -> None:
+    payload = {"status": status, "issue_count": len(issues), "outputs": ["figure.svg", "figure.png", "issues.json"]}
+    payload.update(extra)
+    (out / "result.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 3:
+        print("Usage: python -X utf8 fix_figure.py PACKAGE_DIR OUTPUT_DIR", file=sys.stderr)
+        return 2
+    source, out = Path(argv[1]), Path(argv[2])
+    out.mkdir(parents=True, exist_ok=True)
+    issues: list[dict] = []
+    try:
+        data = json.loads((source / "data.json").read_text(encoding="utf-8"))
+        tree = ET.parse(source / "figure.svg")
+        root = tree.getroot()
+        original_ids = [e.get("id") for e in root.iter() if e.get("id")]
+        repair = Repair(root, data)
+        issues = repair.run()
+        after_ids = [e.get("id") for e in root.iter() if e.get("id")]
+        if original_ids != after_ids:
+            raise RuntimeError("internal safeguard: element id sequence changed")
+        png_problem = inspect_input_png(source / "figure.png", float(data["width_cm"]))
+        if png_problem:
+            issues.append({"element": "figure.png", "problem": png_problem[0], "fix": png_problem[1]})
+        tree.write(out / "figure.svg", encoding="utf-8", xml_declaration=True, short_empty_elements=True)
+        # Reparse the actual output: the PNG must be rendered from the final byte stream.
+        final_root = ET.parse(out / "figure.svg").getroot()
+        exporter = export_png(out / "figure.svg", out / "figure.png", source, final_root, float(data["width_cm"]))
+        (out / "issues.json").write_text(json.dumps(issues, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_result(out, "success", issues, exporter=exporter)
+        return 0
+    except Exception as exc:
+        issues = [{"element": "input", "problem": f"处理失败：{type(exc).__name__}: {exc}", "fix": "未伪造修复；请检查输入是否符合约定模板"}]
+        (out / "issues.json").write_text(json.dumps(issues, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_result(out, "failed", issues, error=f"{type(exc).__name__}: {exc}")
+        print(f"fix_figure.py: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

@@ -1,0 +1,25 @@
+{
+  "version": "1.0",
+  "candidate_policy": "judge exactly the supplied candidate IDs; never add or rewrite candidates",
+  "verdicts": ["应修改", "应保留"],
+  "protected_functions": [
+    "formal definition and terminology distinction",
+    "method or stage order",
+    "conditions, exceptions and negation scope",
+    "clinical, ethical, ecological and extrapolation boundaries",
+    "observation versus interpretation or self-report versus interaction sequence",
+    "citation attribution and supported claim",
+    "measurement triangulation and comparison baseline",
+    "section-level argument function"
+  ],
+  "revise_only_when_context_supports": [
+    "redundancy without unique information",
+    "empty evaluation or emphasis",
+    "mechanical linkage that obscures reasoning",
+    "unsupported inflation or prescription beyond evidence"
+  ],
+  "handling_direction_rule": "for revise, name the form to clean and the information to preserve; for keep, name the function to protect; never provide a replacement passage",
+  "pattern_match_implies_revise": false,
+  "academic_style_implies_keep": false,
+  "automatic_semantic_label_check": false
+}

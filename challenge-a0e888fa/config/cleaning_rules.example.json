@@ -1,0 +1,83 @@
+{
+  "schema_version": "1.0",
+  "source": {
+    "format": "csv",
+    "encoding": "utf-8-sig",
+    "delimiter": ","
+  },
+  "primary_key": ["sample_id", "metric"],
+  "duplicates": {
+    "identical_policy": "keep_first",
+    "conflicting_policy": "review",
+    "near_key_fields": ["sample_id", "metric"],
+    "near_normalization": ["trim", "unicode_nfkc", "casefold"]
+  },
+  "fields": {
+    "sample_id": {
+      "type": "string",
+      "blank_state": "entry_missing",
+      "normalization": ["trim"],
+      "pattern": "[A-Za-z0-9_-]+"
+    },
+    "metric": {
+      "type": "string",
+      "blank_state": "entry_missing",
+      "normalization": ["trim"],
+      "allowed_values": ["synthetic_analyte", "synthetic_analyte_high"]
+    },
+    "observed_at": {
+      "type": "datetime",
+      "blank_state": "entry_missing",
+      "input_formats": ["%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%d %H:%M:%S"],
+      "source_timezone": "+08:00",
+      "target_timezone": "+00:00"
+    },
+    "value": {
+      "type": "decimal",
+      "blank_state": "entry_missing",
+      "sentinel_match": "trim",
+      "sentinels": {
+        "-999": "entry_missing",
+        "ND": "not_detected",
+        "<0.01": {"state": "below_detection_limit", "lod": "0.01"}
+      },
+      "unit": {
+        "column": "unit",
+        "target_unit": "ug/L",
+        "aliases": {
+          "mg/L": "mg/L",
+          "μg/mL": "mg/L",
+          "ug/L": "ug/L",
+          "μg/L": "ug/L",
+          "µg/L": "ug/L"
+        },
+        "conversions": {
+          "mg/L": {"scale": "1000", "offset": "0"},
+          "ug/L": {"scale": "1", "offset": "0"}
+        },
+        "precision": 80
+      },
+      "valid_min": "0",
+      "valid_max": "50000",
+      "out_of_range_action": "flag"
+    },
+    "note": {
+      "type": "string",
+      "blank_state": "entry_missing",
+      "text_repairs": {
+        "â‰¥": "≥"
+      },
+      "normalization": ["trim"]
+    }
+  },
+  "row_overrides": [
+    {
+      "id": "synthetic-high-range",
+      "when": {"metric": "synthetic_analyte_high"},
+      "match_normalization": ["trim"],
+      "fields": {
+        "value": {"valid_max": "100000"}
+      }
+    }
+  ]
+}

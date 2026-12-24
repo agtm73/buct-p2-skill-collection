@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "case_id": "REPLACE_FROM_CASE",
+  "rounds": [
+    {
+      "round_id": "r001",
+      "round_index": 1,
+      "base_version": "v000",
+      "base_sha256": "MUST_EQUAL_LEDGER_AND_REAL_BYTES",
+      "output_version": "v001",
+      "target_object": "CASE_DEFINED_TARGET",
+      "requested_change": "EXACT_CASE_REQUEST",
+      "target_region": {"shape": "rect | polygon", "coordinates": "REPLACE_WITH_REAL_COORDINATES"},
+      "mask_path_base": "output | input",
+      "mask_path": "round_001_mask_or_region.json",
+      "mask_sha256": "COMPUTE_FROM_SAVED_MASK_BYTES",
+      "protected_regions": ["ALL_NON_TARGET", "CASE_DEFINED_BACKGROUND_AND_OBJECTS"],
+      "inherits_rounds": [],
+      "comparison_path": "round_001_comparison.png",
+      "log_path": "round_001_change.md",
+      "status": "planned | succeeded | failed"
+    }
+  ]
+}

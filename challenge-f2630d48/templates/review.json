@@ -1,0 +1,36 @@
+{
+  "tool_trace": [
+    {
+      "sequence": 1,
+      "operation": "generate | edit",
+      "tool_name": "ACTUAL_EXPOSED_TOOL_NAME",
+      "call_id": "OPTIONAL_REAL_ID_OR_not_exposed",
+      "status": "succeeded | failed",
+      "input_sha256": ["REAL_INPUT_HASHES"],
+      "outputs": ["REAL_RETURNED_OUTPUT_PATHS"],
+      "limitations": []
+    }
+  ],
+  "render_review": {
+    "status": "not_run | fail | pass",
+    "reviewer": "agent_visual_inspection",
+    "artifact_reviews": [
+      {
+        "path": "ACTUAL_RENDERED_OUTPUT",
+        "viewed_at_native_size": false,
+        "checks": {
+          "exact_text": "not_run",
+          "numbers_units_symbols": "not_run",
+          "language_version": "not_run",
+          "line_breaks": "not_run",
+          "font_glyphs": "not_run",
+          "readability": "not_run",
+          "non_target_preservation": "not_run",
+          "rendering": "not_run"
+        },
+        "issues": []
+      }
+    ]
+  },
+  "limitations": []
+}

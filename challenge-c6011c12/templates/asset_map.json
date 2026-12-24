@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0",
+  "case_id": "REPLACE_FROM_CASE",
+  "assets": [
+    {
+      "asset_id": "asset_stable_id",
+      "source_path": "RESOLVED_REAL_INPUT_PATH",
+      "sha256": "COMPUTE_FROM_SOURCE_BYTES",
+      "role": "CASE_DEFINED_OBJECT_ROLE",
+      "source_kind": "asset | source_figure | style_reference"
+    }
+  ],
+  "figures": [
+    {
+      "figure_id": "figure_stable_id",
+      "source_path": "RESOLVED_REAL_INPUT_PATH",
+      "output_path": "CONTRACT_REQUIRED_RELATIVE_OUTPUT",
+      "orientation_before": "landscape | portrait | square",
+      "orientation_after": "MUST_MATCH_UNLESS_CASE_EXPLICITLY_ALLOWS",
+      "node_count_before": 0,
+      "node_count_after": 0,
+      "style_config_sha256": "HASH_OF_CONFIRMED_STYLE_CONFIG",
+      "objects": [
+        {
+          "object_id": "CASE_DEFINED_OBJECT_ID",
+          "asset_id": "asset_stable_id",
+          "expected_count": 1,
+          "rendered_count": 0
+        }
+      ]
+    }
+  ]
+}

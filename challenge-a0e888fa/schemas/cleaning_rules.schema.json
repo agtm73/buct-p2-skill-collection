@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:weekly-skill:cleaning-rules:1.0",
+  "title": "Dictionary-driven scientific aggregate table cleaning rules",
+  "type": "object",
+  "required": ["schema_version", "fields"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "format": {"enum": ["csv", "json"]},
+        "encoding": {"type": "string", "minLength": 1},
+        "delimiter": {"type": ["string", "null"], "minLength": 1}
+      }
+    },
+    "primary_key": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    },
+    "duplicates": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "identical_policy": {"enum": ["keep_first", "review"]},
+        "conflicting_policy": {"enum": ["review", "keep_first", "keep_most_complete", "quarantine_all"]},
+        "near_key_fields": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+        "near_normalization": {"$ref": "#/$defs/normalization"}
+      }
+    },
+    "fields": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {"$ref": "#/$defs/field"}
+    },
+    "row_overrides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "when", "fields"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "when": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "oneOf": [
+                {"type": ["string", "number", "integer"]},
+                {"type": "array", "items": {"type": ["string", "number", "integer"]}}
+              ]
+            }
+          },
+          "match_normalization": {"$ref": "#/$defs/normalization"},
+          "fields": {"type": "object", "additionalProperties": {"$ref": "#/$defs/fieldOverride"}}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "normalization": {
+      "type": "array",
+      "items": {"enum": ["trim", "collapse_whitespace", "casefold", "unicode_nfkc"]},
+      "uniqueItems": true
+    },
+    "sentinel": {
+      "oneOf": [
+        {"enum": ["not_detected", "below_detection_limit", "entry_missing"]},
+        {
+          "type": "object",
+          "required": ["state"],
+          "additionalProperties": false,
+          "properties": {
+            "state": {"enum": ["not_detected", "below_detection_limit", "entry_missing"]},
+            "lod": {"type": ["string", "number", "null"]}
+          }
+        }
+      ]
+    },
+    "unit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "column": {"type": "string", "minLength": 1},
+        "fixed": {"type": "string"},
+        "target_unit": {"type": "string", "minLength": 1},
+        "trim": {"type": "boolean", "default": true},
+        "precision": {"type": "integer", "minimum": 16, "maximum": 500, "default": 80},
+        "aliases": {"type": "object", "additionalProperties": {"type": "string"}},
+        "conversions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "scale": {"type": ["string", "number"], "default": "1"},
+              "offset": {"type": ["string", "number"], "default": "0"}
+            }
+          }
+        }
+      }
+    },
+    "fieldBase": {
+      "type": "object",
+      "properties": {
+        "type": {"enum": ["string", "decimal", "date", "datetime"]},
+        "blank_state": {"enum": ["not_detected", "below_detection_limit", "entry_missing", "unclassified_missing"]},
+        "sentinel_match": {"enum": ["exact", "trim"]},
+        "sentinels": {"type": "object", "additionalProperties": {"$ref": "#/$defs/sentinel"}},
+        "normalization": {"$ref": "#/$defs/normalization"},
+        "text_repairs": {"type": "object", "additionalProperties": {"type": "string"}},
+        "pattern": {"type": "string"},
+        "allowed_values": {"type": "array", "items": {"type": "string"}},
+        "invalid_string_action": {"enum": ["flag", "null"]},
+        "trim_numeric": {"type": "boolean", "default": true},
+        "thousands_separator": {"type": "string", "minLength": 1, "maxLength": 1},
+        "decimal_separator": {"type": "string", "minLength": 1, "maxLength": 1},
+        "unit": {"$ref": "#/$defs/unit"},
+        "valid_min": {"type": ["string", "number"]},
+        "valid_max": {"type": ["string", "number"]},
+        "min_inclusive": {"type": "boolean", "default": true},
+        "max_inclusive": {"type": "boolean", "default": true},
+        "out_of_range_action": {"enum": ["flag", "null", "error"]},
+        "input_formats": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "source_timezone": {"type": "string"},
+        "target_timezone": {"type": "string"}
+      }
+    },
+    "field": {
+      "allOf": [{"$ref": "#/$defs/fieldBase"}],
+      "unevaluatedProperties": false
+    },
+    "fieldOverride": {
+      "allOf": [{"$ref": "#/$defs/fieldBase"}],
+      "unevaluatedProperties": false
+    }
+  }
+}

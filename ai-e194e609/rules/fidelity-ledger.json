@@ -1,0 +1,25 @@
+{
+  "version": "1.0",
+  "scope": "numbered and task-highlighted passages only; unnumbered paragraphs are read-only",
+  "ledger_fields": [
+    "research_status_and_object",
+    "facts_units_directions_comparisons",
+    "conditions_exceptions_negation",
+    "method_and_stage_order",
+    "observation_interpretation_plan_constructed_example",
+    "citation_attribution_and_supported_claim",
+    "claim_strength_and_extrapolation_scope",
+    "paragraph_function",
+    "unique_information_in_repeated_wording",
+    "locked_text"
+  ],
+  "major_drift_examples": [
+    "new or altered key data, activities, objects, methods or citations",
+    "plan or constructed example presented as completed research",
+    "reversed comparison direction",
+    "description or association strengthened to causation",
+    "citation moved to support another claim",
+    "limited finding generalized beyond its original scope"
+  ],
+  "automatic_semantic_fidelity_check": false
+}

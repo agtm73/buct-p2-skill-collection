@@ -1,0 +1,46 @@
+{
+  "schema_version": "1.0",
+  "case_id": "REPLACE_FROM_CASE",
+  "source_image": "RESOLVED_REAL_INPUT_PATH",
+  "source_sha256": "COMPUTE_FROM_SOURCE_BYTES",
+  "source_node_count": 1,
+  "source_edge_count": 1,
+  "output_path": "CONTRACT_REQUIRED_RELATIVE_IMAGE",
+  "nodes": [
+    {
+      "node_id": "n1",
+      "label_before": "EXACT_CASE_LABEL",
+      "label_after": "EXACT_CASE_LABEL",
+      "bbox_after": [40, 40, 180, 80],
+      "label_bbox_after": [50, 55, 160, 45]
+    },
+    {
+      "node_id": "n2",
+      "label_before": "EXACT_SECOND_LABEL",
+      "label_after": "EXACT_SECOND_LABEL",
+      "bbox_after": [40, 240, 180, 80],
+      "label_bbox_after": [50, 255, 160, 45]
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "e1",
+      "source": "n1",
+      "target": "n2",
+      "kind": "directed | undirected | bidirectional | inhibition",
+      "direction": "source_to_target | none",
+      "arrowhead_at": "target | none | both | target_bar",
+      "meaning": "EXACT_CASE_PROVIDED_RELATION_MEANING",
+      "label_exact": "CASE_LABEL_OR_EMPTY_STRING",
+      "route_points_after": [[130, 120], [130, 240]]
+    }
+  ],
+  "layout": {
+    "orientation_before": "landscape | portrait | square",
+    "target_orientation": "portrait | landscape | square",
+    "orientation_after": "MUST_MATCH_TARGET_AND_CANVAS",
+    "width_px": 600,
+    "height_px": 900,
+    "coordinate_rule": "bbox=[x,y,width,height], origin=top-left"
+  }
+}
