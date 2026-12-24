@@ -259,36 +259,91 @@ def canvas_box(root: ET.Element) -> tuple[float, float, float, float] | None:
     return None
 
 
+ROTATE = re.compile(r"\s*rotate\(\s*([-+0-9.eE]+)(?:\s+([-+0-9.eE]+)\s+([-+0-9.eE]+))?\s*\)")
+
+
+def rotate_of(node: ET.Element, parents: dict) -> tuple[float, float, float]:
+    """Nearest rotate() on the text or an ancestor: (angle, cx, cy).
+
+    SVG: rotate(a) without a centre turns about the origin (0,0) of the current
+    user space, not about the text anchor.
+    """
+    while node is not None:
+        match = ROTATE.fullmatch(node.get("transform", "") or "")
+        if match:
+            return float(match.group(1)), float(match.group(2) or 0.0), float(match.group(3) or 0.0)
+        node = parents.get(node)
+    return 0.0, 0.0, 0.0
+
+
+def text_chunks(group: ET.Element, text: ET.Element) -> list[tuple[float, float, str, ET.Element]]:
+    """(pen_x, pen_y, content, node) for every text chunk in document order.
+
+    Each <tspan> may reset the pen with x/y or move it with dx/dy, so a split
+    label really occupies several lines; the pen advances by the estimated
+    width of every chunk.
+    """
+    chunks: list[tuple[float, float, str, ET.Element]] = []
+
+    def first_number(node: ET.Element, name: str, default: float) -> float:
+        value = node.get(name)
+        if value is None:
+            return default
+        try:
+            return float(re.split(r"[,\s]+", value.strip())[0])
+        except ValueError:
+            return default
+
+    def advance(content: str, node: ET.Element) -> float:
+        size = font_size(group, node)
+        return text_width_em(content) * (size[0] if size else 7.0)
+
+    def walk(node: ET.Element, pen_x: float, pen_y: float):
+        pen_x = first_number(node, "x", pen_x) + first_number(node, "dx", 0.0)
+        pen_y = first_number(node, "y", pen_y) + first_number(node, "dy", 0.0)
+        if node.text:
+            chunks.append((pen_x, pen_y, node.text, node))
+            pen_x += advance(node.text, node)
+        for child in node:
+            pen_x, pen_y = walk(child, pen_x, pen_y)
+            if child.tail:
+                chunks.append((pen_x, pen_y, child.tail, node))
+                pen_x += advance(child.tail, node)
+        return pen_x, pen_y
+
+    walk(text, 0.0, 0.0)
+    if not chunks:
+        chunks.append((first_number(text, "x", 0.0), first_number(text, "y", 0.0), "", text))
+    return chunks
+
+
 def text_box(group: ET.Element, text: ET.Element, parents: dict,
              width_scale: float = 1.0, gap: float = 0.0) -> tuple[float, float, float, float] | None:
-    size = font_size(group, text)
-    size = size[0] if size else 7.0
-    try:
-        x, y = float(text.get("x", 0)), float(text.get("y", 0))
-    except ValueError:
-        return None
-    content = "".join(text.itertext())
+    # x/y may be lists for per-glyph positioning; such text is not measured.
+    for name in ("x", "y"):
+        value = text.get(name)
+        if value is not None:
+            try:
+                float(value)
+            except ValueError:
+                return None
     # The width table is deliberately narrow for detection (no false alarms);
     # repair validation passes a wider scale so the moved text is really clear.
-    width = text_width_em(content) * size * width_scale
-    height = 1.15 * size
-    anchor = (presentation(text, "text-anchor", text) or text.get("text-anchor") or "start").strip()
-    x0 = {"middle": x - width / 2, "end": x - width}.get(anchor, x)
-    corners = [(x0 - gap, y - 0.9 * size - gap), (x0 + width + gap, y - 0.9 * size - gap),
-               (x0 + width + gap, y + 0.25 * size + gap), (x0 - gap, y + 0.25 * size + gap)]
-    angle = 0.0
-    node = text
-    while node is not None:
-        match = re.fullmatch(r"\s*rotate\(\s*([-+0-9.eE]+)(?:\s+[-+0-9.eE]+\s+[-+0-9.eE]+)?\s*\)", node.get("transform", "") or "")
-        if match:
-            angle = float(match.group(1))
-            break
-        node = parents.get(node)
+    text_anchor = (presentation(text, "text-anchor", text) or text.get("text-anchor") or "start").strip()
+    corners = []
+    for pen_x, pen_y, content, node in text_chunks(group, text):
+        size = font_size(group, node)
+        size = size[0] if size else 7.0
+        width = text_width_em(content) * size * width_scale
+        anchor = (presentation(node, "text-anchor", node) or node.get("text-anchor") or text_anchor).strip()
+        x0 = {"middle": pen_x - width / 2, "end": pen_x - width}.get(anchor, pen_x)
+        corners += [(x0 - gap, pen_y - 0.9 * size - gap), (x0 + width + gap, pen_y - 0.9 * size - gap),
+                    (x0 + width + gap, pen_y + 0.25 * size + gap), (x0 - gap, pen_y + 0.25 * size + gap)]
+    angle, cx, cy = rotate_of(text, parents)
     if angle:
         rad = math.radians(angle)
-        rotated = [(x + (px - x) * math.cos(rad) - (py - y) * math.sin(rad),
-                    y + (px - x) * math.sin(rad) + (py - y) * math.cos(rad)) for px, py in corners]
-        corners = rotated
+        corners = [(cx + (px - cx) * math.cos(rad) - (py - cy) * math.sin(rad),
+                    cy + (px - cx) * math.sin(rad) + (py - cy) * math.cos(rad)) for px, py in corners]
     xs = [p[0] for p in corners]
     ys = [p[1] for p in corners]
     return min(xs), min(ys), max(xs), max(ys)
@@ -571,6 +626,17 @@ class Repair:
                     continue
                 original = (float(text.get("x", 0)), float(text.get("y", 0)))
                 preferred = -1.0 if element_id.startswith(("plabel-", "name-")) else 1.0
+                # x/y are expressed in the rotated user space when the text (or an
+                # ancestor) carries rotate(a cx cy).  Rotating the wanted shift by
+                # -a before writing x/y makes the rendered box move by exactly
+                # (dx, dy); the transform itself is left untouched.
+                _angle, _cx, _cy = rotate_of(text, self.parents)
+                _rad = math.radians(-_angle)
+                _cos, _sin = math.cos(_rad), math.sin(_rad)
+
+                def place(dx: float, dy: float) -> None:
+                    text.set("x", f"{original[0] + _cos * dx - _sin * dy:g}")
+                    text.set("y", f"{original[1] + _sin * dx + _cos * dy:g}")
 
                 def conflicts(box):
                     if canvas and (box[0] < canvas[0] or box[1] < canvas[1] or box[2] > canvas[2] or box[3] > canvas[3]):
@@ -620,14 +686,12 @@ class Repair:
                     if (dx, dy) in seen:
                         continue
                     seen.add((dx, dy))
-                    text.set("x", f"{original[0] + dx:g}")
-                    text.set("y", f"{original[1] + dy:g}")
+                    place(dx, dy)
                     if not conflicts(candidate_box()):
                         resolved = (dx, dy)
                         break
                 if resolved is None:
-                    text.set("x", f"{original[0]:g}")
-                    text.set("y", f"{original[1]:g}")
+                    place(0.0, 0.0)
                     continue
                 progress = True
                 new_box = text_box(self.groups[element_id], text, self.parents)

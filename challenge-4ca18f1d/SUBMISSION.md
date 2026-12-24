@@ -4,10 +4,10 @@
 
 # 好作品
 
-`SKILL.md` 规定任务冻结、候选整理、证据阅读、ZH→EN/EN→ZH 概念核对、数值边界及单位记录、版本维护和停止规则；`rules/output-contract.md` 已对齐公开七类产物的顶层对象及字段；`templates/` 仅为空结构；`scripts/validate_library.py` 检查必需字段、ID、双向证据关联、来源摘录一致性、材料状态、三类支持用途、数值边界结构、C03 请求覆盖和可自动核对的原值/新值。C01/C02/C03 复用同一证据模型。工作审查可用单个 `result.json --input input.json` 验证，正式运行仍输出七个文件。
+`SKILL.md` 规定任务冻结、候选整理、证据阅读、ZH→EN/EN→ZH 概念核对、数值边界及单位记录、版本维护和停止规则；入口为当前案例 `input.json`，按其字段枚举并逐项核验材料；`rules/output-contract.md` 已对齐公开七类产物的顶层对象及字段；`templates/` 仅为空结构；`scripts/validate_library.py` 检查必需字段、ID、双向证据关联、来源摘录一致性、材料状态、三类支持用途、数值边界结构、C03 请求覆盖和可自动核对的原值/新值。C01/C02/C03 复用同一证据模型。七个文件写到 `input.json` 的 `output_directory`；`/app/output/result.json` 只在执行器或案例说明要求时生成，否则不生成、不臆造字段。每次运行另写独立文件 `run_record.json`（加载路径、模型与采样设置、时间、输入文件名与 SHA-256、校验器命令与退出码、`run_status`），不向契约文件添加未知键；`run_status` 四值及判定条件写在 `SKILL.md`。
 
 # 好效果
 
-2026-12-24 实际读取三个公开 `input.json` 和 common 契约，并核查所有声明路径。C01 缺 `sources.json`、旧表和旧证据；C02 缺 `sources.json`；C03 另缺变更请求。因此三案均在 `work/public_outputs/` 留下 `not_run` 结果，正式术语、证据和变更均为空，未声称形成术语成果或完成官方语义任务。
+2026-12-24 实际读取三个公开 `input.json` 和 common 契约，并核查所有声明路径。C01 缺 `sources.json`、旧表和旧证据；C02 缺 `sources.json`；C03 另缺变更请求。因此三案均在本地工作目录 `work/public_outputs/`（不在提交包内）留下 `not_run` 结果，正式术语、证据和变更均为空，未声称形成术语成果或完成官方语义任务。
 
-实际执行原 `work/test_validator.py`，4 个旧合成结构场景通过；执行新增 `work/test_public_outputs.py`，三个真实公开未运行结果通过材料/结构检查，另有一个官方结构正例及 6 个负例，实际验证了伪造已读缺失材料、缺数值单位、引文与 excerpt 不一致、before 与旧表不符、after 与新表不符、请求未响应会被拒绝。以上只证明已实现检查按预期运行，不证明术语学术正确、真实文献覆盖、完整公开复跑或相对基础 Agent 的质量/效率增益。未进行人工修订、联网检索或平台提交。
+实际执行原 `work/test_validator.py`，4 个旧合成结构场景通过；执行新增 `work/test_public_outputs.py`，三个真实公开未运行结果通过材料/结构检查，另有一个官方结构正例及 6 个负例，实际验证了伪造已读缺失材料、缺数值单位、引文与 excerpt 不一致、before 与旧表不符、after 与新表不符、请求未响应会被拒绝（两个测试脚本均在工作目录，不在提交包内）。2026-12-24 按审计做文档修改后重新执行这两个脚本，均通过；三个公开 `not_run` 结果另以 `validate_library.py RESULT --input INPUT` 复核，退出码均为 0。以上只证明已实现检查按预期运行，不证明术语学术正确、真实文献覆盖、完整公开复跑或相对基础 Agent 的质量/效率增益。未进行人工修订、联网检索或平台提交。

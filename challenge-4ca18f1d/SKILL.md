@@ -13,7 +13,7 @@ description: Build, audit, and maintain traceable Chinese-English scientific ter
 
 ## 输入识别
 
-读取当前案例说明、任务范围、数量目标、旧表（如有）、变更请求（如有）、来源索引和来源卡。先建立材料清单，再读正文。来源卡与 `sources.json` 是同一材料的两种表示，不得算作两个独立来源。
+入口是当前案例的 `input.json`（执行器指定案例目录时，为该目录下的 `input.json`）。先完整读取它，再按其字段逐项解析路径：`instructions` 与 `output_requirements`（案例说明与输出要求）、`source_index`（来源索引）、`existing_library` 与 `evidence_file`（旧表与旧证据，如有）、`change_requests`（变更请求，如有）；这些相对路径均以该 `input.json` 所在目录为基准。材料枚举方式：以 `input.json` 声明的字段和来源索引中列出的条目（含来源卡文件名）为唯一清单，逐项核对存在、可读、非空并实际读取；不凭主题猜测未声明的文件名，目录中未声明的文件不作为本轮材料。先建立材料清单，再读正文。来源卡与 `sources.json` 是同一材料的两种表示，不得算作两个独立来源。
 
 逐项记录：
 
@@ -75,7 +75,11 @@ C03 逐条响应公开变更请求，每条 `request_id` 至少有一条处理�
 | `run-log.json` | 输入、环境、工具、实际步骤、未完成项和运行状态 |
 | `summary.md` | 实际范围、数量、限制、待办；不得把结构通过写成学术通过 |
 
-字段约定见 `rules/output-contract.md`，空结构见 `templates/`。五个数据文件采用公开契约的顶层对象包装，不再使用 v1 顶层数组。运行后执行：
+输出位置：按 `input.json` 的 `output_directory`（相对该 `input.json` 所在目录，如 `outputs/C01`）写出七个文件；执行器或案例说明指定了其他输出位置时，以指定位置为准。不覆盖原始材料。
+
+`/app/output/result.json`：只有执行器或案例说明要求该文件时才生成，并写到其指定的位置；外层字段保持 `case_id`、`status`、`input_path`、`artifacts` 四个不变（`status` 与 `run-log.json` 的 `run_status` 一致，`artifacts` 的键为七个文件名，值与独立文件相同）。公开 `input.json` 只给出 `output_directory`、未要求该文件时，不生成 `result.json`，也不臆造字段；七个独立文件始终是正式产物。
+
+字段约定见 `rules/output-contract.md`，空结构见 `templates/`。五个数据文件采用公开契约的顶层对象包装，不再使用 v1 顶层数组。运行后必须执行校验器并记录退出码（脚本位于 Skill 包内 `scripts/validate_library.py`；Skill 按评测器约定挂载到 `/skills/weekly-skill` 时，绝对路径为 `/skills/weekly-skill/scripts/validate_library.py`；找不到脚本时如实记录为未运行，不得声称已校验）：
 
 ```bash
 python scripts/validate_library.py /path/to/case-output --input /path/to/input.json
@@ -84,6 +88,29 @@ python scripts/validate_library.py /path/to/result.json --input /path/to/input.j
 ```
 
 校验器检查 JSON 可解析性、官方字段、ID 唯一性、双向证据关联、来源摘录一致性、声明材料状态、数值边界结构及可自动核对的逐处前后值。引文是否足以支撑学术概念、译名是否符合领域习惯仍需 Agent/人工判断。警告或错误必须如实保留；校验通过不代表术语概念正确。
+
+体积约束：`quote` 必须是连续的逐字短引文，单条不超过 300 个字符；`sources.json.excerpts` 只保存实际读到的有限片段；不得把整份材料、整张来源卡或完整工具日志嵌入任何产物。单个 `result.json`（如生成）不超过 100 KB，超出时缩减重复的日志与摘录，不删证据关联。
+
+## 运行状态判定
+
+`run-log.json` 的 `run_status` 只取下列四值，按条件判定，并在 `summary.md` 写明依据：
+
+| 取值 | 判定条件 |
+|---|---|
+| `completed` | `input.json` 声明的全部必需材料均为 `read`，七个文件齐全，`unfinished` 为空，校验器实际运行且退出码为 0 |
+| `partial` | 已形成部分正式术语、证据或变更，但仍有未读/缺失的必需材料、未完成的请求或步骤；`unfinished` 逐项列明 |
+| `not_run` | 必需材料缺失或未取得，未产生任何正式术语、证据或变更（三个表为空） |
+| `failed` | 运行中断、工具错误或产物无法写出；已完成的中间结果原样保留并说明中断点 |
+
+校验器未运行或退出码非 0 时不得记 `completed`。
+
+## 加载与运行记录
+
+- 加载方式：评测器把 Skill 包安装到 `/skills/weekly-skill`（或执行器指定的 Skill 根目录）后完整读取 `SKILL.md`，再按需读取 `rules/output-contract.md` 与 `templates/`。依赖只有 Python 3.10+ 标准库（见 `requirements.txt`）；无网络、无第三方包、无凭证。
+- 每次运行必须把下列内容写入与七个文件同目录的独立文件 `run_record.json`（空结构见 `templates/run_record.json`）：Skill 加载路径及 `SKILL.md` 是否完整读取；执行模型名称与版本（不可得写 `unknown`）；采样设置（temperature、top_p、seed，不可得写 `unknown`，不得编造）；工具列表与网络使用；`started_at`/`ended_at`（ISO 8601 含时区）；`input.json` 及其声明的每个材料文件的相对路径、读取状态与 SHA-256（缺失文件为 `null`）；校验器命令原文、是否实际运行与退出码；完成状态（与 `run_status` 一致）及未完成项。
+- 校验器必须实际运行并记录退出码；未运行时 `validator.run` 为 `false`、`exit_code` 为 `null`，不得写成通过。
+- 运行上下文一律放在独立文件 `run_record.json`，不写进七个契约文件，也不向 `result.json` 添加未知键。依据：`scripts/validate_library.py` 只检查 `run-log.json` 的必需字段是否出现，不拒绝额外键，但平台契约是否允许未知键本地无法核实；校验器按目录检查时只读取七个固定文件名，按 `result.json` 检查时只读取 `artifacts` 内的固定键，因此不会误读该文件。
+- 记录只写声明的相对路径，不写本地绝对路径、令牌或凭证。
 
 ## 异常与停止规则
 

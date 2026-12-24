@@ -90,6 +90,11 @@ def direction(step, current):
         return "discharge"
     if any(word in text for word in ("chg", "charge", "充电")):
         return "charge"
+    if text:
+        # A step label that is present but unreadable (for example a numeric
+        # step code) carries no direction.  The current sign must not stand in
+        # for it: that silently turned every row into a charge row.
+        return "unknown"
     if current is not None and np.isfinite(current):
         if current > 0:
             return "charge"
@@ -166,7 +171,10 @@ def infer_columns(rows, columns, cols, mass_g):
         taken.add(col)
 
     if cols["cycle"] is None:
-        best = None
+        # A constant integer column (for example a fixed temperature) must not
+        # be mistaken for the cycle counter; it is only accepted when it is the
+        # single remaining candidate, i.e. a one-cycle file with no other counter.
+        best = constant = None
         for col in numeric:
             if col in taken:
                 continue
@@ -176,13 +184,17 @@ def infer_columns(rows, columns, cols, mass_g):
             if (np.diff(v) < -1e-9).any():
                 continue
             distinct = np.unique(v).size
-            if distinct < 1 or distinct > max(2, v.size // 2):
+            if distinct > max(2, v.size // 2):
+                continue
+            if distinct < 2:
+                constant = col if constant is None else ""
                 continue
             if best is None or distinct < best[0]:
                 best = (distinct, col)
-        if best:
-            cols["cycle"] = best[1]
-            claim(best[1])
+        chosen = best[1] if best else (constant or None)
+        if chosen:
+            cols["cycle"] = chosen
+            claim(chosen)
 
     if cols["step"] is None:
         best = None
@@ -246,6 +258,32 @@ def infer_columns(rows, columns, cols, mass_g):
             resets = drops & (v[1:] <= 1e-3 * peak)
             if (diff > 1e-12).sum() >= 2 and resets.sum() >= 1 and drops.sum() == resets.sum():
                 capacity_like.append(col)
+        if not capacity_like and cols["step"]:
+            # Rows that would have carried the reset to zero may be blank.  With
+            # a step column the reset is instead "a drop at a step change"; a
+            # voltage column decreases inside a discharge step and fails this.
+            for col in numeric:
+                if col in taken:
+                    continue
+                all_values = values[col]
+                idx = np.flatnonzero(np.isfinite(all_values))
+                v = all_values[idx]
+                if v.size < 3 or (v < 0).any() or np.unique(v).size < 2:
+                    continue
+                diff = np.diff(v)
+                if (diff > 1e-12).sum() < 2 or not (diff < -1e-12).any():
+                    continue
+
+                def block_key(row_index):
+                    row = rows[row_index]
+                    step = row[cols["step"]] if cols["step"] else None
+                    return direction(step, None), (norm(step) if step is not None else "")
+
+                step_changes = [any(block_key(r) != block_key(r - 1)
+                                    for r in range(int(idx[i - 1]) + 1, int(idx[i]) + 1))
+                                for i in range(1, idx.size)]
+                if all(step_changes[i] for i in range(diff.size) if diff[i] < -1e-12):
+                    capacity_like.append(col)
         if len(capacity_like) >= 3:
             raise ValueError("Ambiguous capacity columns: " + ", ".join(capacity_like))
         if len(capacity_like) == 1:
@@ -267,10 +305,12 @@ def infer_columns(rows, columns, cols, mass_g):
                 votes = [x for x in votes if x in ("charge", "discharge")]
                 return sum(1 for x in votes if x == "charge") - sum(1 for x in votes if x == "discharge")
             first, second = capacity_like
-            score = polarity(first)
-            if score > 0:
+            score, other = polarity(first), polarity(second)
+            # Both columns must point to opposite phases; equal signs (for example
+            # a current column that is positive in both phases) cannot assign roles.
+            if score > 0 > other:
                 cols["charge_capacity"], cols["discharge_capacity"] = first, second
-            elif score < 0:
+            elif score < 0 < other:
                 cols["discharge_capacity"], cols["charge_capacity"] = first, second
             else:
                 raise ValueError("Cannot tell charge from discharge capacity columns")
@@ -278,16 +318,60 @@ def infer_columns(rows, columns, cols, mass_g):
             claim(second)
 
     if cols["voltage"] is None:
-        best = None
-        for col in numeric:
-            if col in taken:
-                continue
+        current_values = values[cols["current"]] if cols["current"] else np.full(len(rows), np.nan)
+
+        def phase_blocks(col):
+            """Finite values of col per consecutive (direction, step) block."""
+            blocks, key, block = [], None, []
+            for i, row in enumerate(rows):
+                step = row[cols["step"]] if cols["step"] else None
+                d = direction(step, current_values[i])
+                new_key = (d, norm(step) if step is not None else "current") if d in ("charge", "discharge") else None
+                if new_key != key:
+                    if block:
+                        blocks.append((key[0], block))
+                    key, block = new_key, []
+                if new_key and np.isfinite(values[col][i]):
+                    block.append(values[col][i])
+            if block:
+                blocks.append((key[0], block))
+            return blocks
+
+        def voltage_like(col):
             v = finite(col)
             if v.size < 3 or np.unique(v).size < 2:
-                continue
+                return False
             if not (np.diff(v) < -1e-12).any():
+                return False
+            median = float(np.median(np.abs(v)))
+            volts = median * (0.001 if median >= 100.0 else 1.0)
+            if not 0.02 <= volts <= 10.0:
+                return False
+            # Electrode voltage rises through charge steps and falls through
+            # discharge steps; an unclaimed positive current column does not
+            # (it rises or stays flat through discharge).  Constant blocks (CV)
+            # are neutral; at least one informative block and no contradicting
+            # block is needed whenever the phase of the rows is known.
+            match = mismatch = 0
+            for d, block in phase_blocks(col):
+                if len(block) < 2:
+                    continue
+                delta = block[-1] - block[0]
+                if abs(delta) <= 1e-12 * max(1.0, abs(block[0])):
+                    continue
+                if (delta > 0) == (d == "charge"):
+                    match += 1
+                else:
+                    mismatch += 1
+            if (cols["step"] or cols["current"]) and (match < 1 or mismatch):
+                return False
+            return True
+
+        best = None
+        for col in numeric:
+            if col in taken or not voltage_like(col):
                 continue
-            distinct = np.unique(v).size
+            distinct = np.unique(finite(col)).size
             if best is None or distinct > best[0]:
                 best = (distinct, col)
         if best:
@@ -359,9 +443,25 @@ def build_half(group, which, cols, mass_g):
             segments.append(active)
         if active["direction"] == d and np.isfinite(volts[idx]) and np.isfinite(caps[idx]):
             q = caps[idx] * c_factor + active["offset"]
+            active.setdefault("first_raw", caps[idx])
             active["v"].append(volts[idx] * v_factor)
             active["q"].append(q)
             last_end[d] = max(last_end[d], q)
+    # Within one cycle group every (direction, step) block may start only once.
+    # The same step restarting from zero means the cycle column does not
+    # partition the data; adding the blocks together would inflate the capacity.
+    peak = float(np.nanmax(caps)) if np.isfinite(caps).any() else 0.0
+    restarts = {}
+    for segment in segments:
+        restarts.setdefault(segment["signature"], []).append(segment)
+    for signature, group in restarts.items():
+        if len(group) >= 2 and peak > 0 and all(
+                s.get("first_raw", peak) <= 1e-3 * peak for s in group):
+            label = signature[1] if signature[1] != "current" else "current sign"
+            raise ValueError(
+                f"Capacity resets inside one cycle: step '{label}' restarts from zero "
+                f"{len(group)} times within a single cycle group; the cycle column does "
+                "not partition the data")
     selected = [s for s in segments if s["direction"] == which and s["q"]]
     if not selected:
         return None
@@ -444,6 +544,30 @@ def run(csv_path, request_path, out):
         missing.append("capacity")
     if missing:
         raise ValueError("Missing required CSV columns: " + ", ".join(missing))
+    if cols["step"] is not None:
+        # Direction comes from the step label; a label carrying no phase
+        # keyword (numeric codes, opaque abbreviations) is not guessed.
+        unreadable = sorted({str(row[cols["step"]]).strip() for row in rows
+                             if str(row[cols["step"]]).strip()
+                             and direction(row[cols["step"]], None) == "unknown"})
+        if unreadable:
+            raise ValueError(
+                f"Step column '{cols['step']}' has {len(unreadable)} label(s) without a "
+                f"charge/discharge/rest keyword (e.g. {unreadable[:5]}); charge and discharge "
+                "cannot be separated without recognizable step labels")
+    else:
+        # Without step labels the current sign is the only direction evidence,
+        # so both signs must occur; zero (rest) rows are legitimate but optional.
+        current = cols["_values"][cols["current"]]
+        finite_current = current[np.isfinite(current)]
+        absent_kinds = [name for name, present in (
+            ("positive", (finite_current > 0).any()), ("negative", (finite_current < 0).any()))
+            if not present]
+        if absent_kinds:
+            raise ValueError(
+                f"Current column '{cols['current']}' has no {', '.join(absent_kinds)} values; "
+                "without a step column the current sign alone cannot separate charge "
+                "from discharge")
     cycle_groups = {}
     for row in rows:
         cycle = number(row[cols["cycle"]])

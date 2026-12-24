@@ -1,0 +1,31 @@
+{
+  "record_version": "1",
+  "skill": {
+    "name": "bilingual-scientific-terminology",
+    "load_path": "unknown",
+    "skill_md_read_fully": false,
+    "skill_md_sha256": "unknown"
+  },
+  "dependencies": "Python 3.10+ standard library only; no network, no third-party packages, no credentials",
+  "run_context": {
+    "model": {"name": "unknown", "version": "unknown"},
+    "sampling": {"temperature": "unknown", "top_p": "unknown", "seed": "unknown"},
+    "tools": [],
+    "network": "not_used",
+    "started_at": null,
+    "ended_at": null
+  },
+  "inputs": [
+    {"path": "input.json", "read_status": "unread", "sha256": null}
+  ],
+  "validator": {
+    "command": "unknown",
+    "run": false,
+    "exit_code": null,
+    "note": "Template only; the validator has not been run."
+  },
+  "status": {
+    "run_status": "not_run",
+    "unfinished": ["Template only; no public case has been read or run."]
+  }
+}

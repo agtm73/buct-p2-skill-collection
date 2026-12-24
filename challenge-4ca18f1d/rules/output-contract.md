@@ -2,7 +2,7 @@
 
 本约定落实公开七类产物。`terms.json`、`pending.json`、`sources.json`、`evidence.json`、`changes.json` 均为带固定顶层键的 JSON 对象，不再使用 v1 的顶层数组；`run-log.json` 为对象，`summary.md` 为 UTF-8 Markdown。校验器暂时兼容 v1 以复跑旧合成测试，新运行必须使用本版官方包装结构。
 
-工作审查用的单个 `result.json` 采用 `case_id`、`status`、`input_path`、`artifacts` 四个外层字段；`artifacts` 的键为上述七个文件名，值与独立文件内容相同（`summary.md` 为字符串）。这只是工作封装，不替代正式运行时的七个文件。
+工作审查用的单个 `result.json` 采用 `case_id`、`status`、`input_path`、`artifacts` 四个外层字段；`artifacts` 的键为上述七个文件名，值与独立文件内容相同（`summary.md` 为字符串）。这只是工作封装，不替代正式运行时的七个文件；只在执行器或案例说明要求 `/app/output/result.json`（或其他指定位置）时生成，公开 `input.json` 未要求时不生成、不臆造字段。
 
 ## terms.json / pending.json
 
@@ -36,7 +36,11 @@
 
 ## run-log.json
 
-必需：`case_id`、`run_status`（`completed`/`partial`/`not_run`/`failed`）、`input_path`、`model`、`tools`、`mode`、`network`、`started_at`、`ended_at`、`human_revision`、`actual_steps`、`unfinished`、`known_limitations`、`material_audit`。模型未暴露的版本记 `unknown`，不补造参数。
+必需：`case_id`、`run_status`（`completed`/`partial`/`not_run`/`failed`，判定条件见 `SKILL.md`「运行状态判定」）、`input_path`、`model`、`tools`、`mode`、`network`、`started_at`、`ended_at`、`human_revision`、`actual_steps`、`unfinished`、`known_limitations`、`material_audit`。模型未暴露的版本记 `unknown`，不补造参数。
+
+## run_record.json（独立运行记录，不属于七个契约文件）
+
+每次运行另写 `run_record.json`，与七个文件同目录，保存 `skill`（加载路径、`SKILL.md` 是否完整读取及其 SHA-256）、`dependencies`、`run_context`（`model`、`sampling`、`tools`、`network`、`started_at`、`ended_at`）、`inputs[]`（声明相对路径、`read_status`、`sha256`）、`validator`（`command`、`run`、`exit_code`）和 `status`。模型标识、采样设置（temperature/top_p/seed）不可得时写 `unknown`，校验器未运行时 `run=false`、`exit_code=null`。该文件不被 `scripts/validate_library.py` 读取，也不得把它的键并入 `run-log.json` 或 `result.json`；空结构见 `templates/run_record.json`。
 
 `material_audit` 逐项含 `path`、`read_status`，路径与 input 中声明的相对路径一致，可附 `error`。任务声明的 `source_index`、`existing_library`、`evidence_file`、`change_requests`、`instructions`、`output_requirements`（非 null）均须审计。缺失材料不得记为已读；存在但未读记 `unread`。`not_run` 不得含正式术语、证据或变更，`completed` 不得仍有未读的必需材料。
 

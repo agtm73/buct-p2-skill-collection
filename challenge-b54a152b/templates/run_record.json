@@ -1,0 +1,39 @@
+{
+  "record_version": "1",
+  "skill": {
+    "name": "evidence-grounded-discussion-drafting",
+    "load_path": "unknown",
+    "skill_md_read_fully": false,
+    "skill_md_sha256": "unknown"
+  },
+  "dependencies": "None; no scripts, no third-party packages, no network, no credentials",
+  "run_context": {
+    "model": {"name": "unknown", "version": "unknown"},
+    "sampling": {"temperature": "unknown", "top_p": "unknown", "seed": "unknown"},
+    "tools": [],
+    "network": "not_used",
+    "started_at": null,
+    "ended_at": null
+  },
+  "inputs": [
+    {"path": "input.json", "read_status": "unread", "sha256": null}
+  ],
+  "validator": {
+    "command": null,
+    "run": false,
+    "exit_code": null,
+    "note": "This package ships no validator script; no automated validation is claimed."
+  },
+  "checks": [
+    {"name": "word_count", "performed": false, "result": "not_checked"}
+  ],
+  "status": {
+    "status": "not_run",
+    "result": null,
+    "unfinished": ["Template only; no public case has been read or run."]
+  },
+  "work_records": {
+    "review_matrix": [],
+    "revision_plan": []
+  }
+}

@@ -11,6 +11,17 @@ description: Judge each script-flagged scientific-writing candidate in context w
 
 每个候选都必须有自己的判断与原文依据。候选清单之外的句子即使看似有问题也不新增评价。P01 仅用于开发复现；固定 C01/C02/C03 的候选数量和内容以当前输入为准，不能用记忆标签代替阅读。若声明的 Word、正文或完整候选清单缺失，外层 `status` 用 `无法判断` 或 `部分完成`，只报告已核实的编号与缺口；不得凭题面数量、段首锚点或形式特征补齐二元判断。空结果不冒充完成，仍须用明确预期清单运行验证器并保留缺项报告。
 
+## 配置
+
+以下项目按案例配置，只从当前输入取值，不预设固定案例答案。在第一节第 1 步一并记录，并把实际取值与来源写入外层 `evidence.config`（键名见下表；取不到时写 `not_provided`，不得凭常识补造）。配置只决定读取范围与保护点，不改变第二至四节的判断规则，也不改变输出字段。
+
+| 配置项（`evidence.config` 键） | 来源（按优先级） | 缺省行为 |
+|---|---|---|
+| `genre` 体裁 | ① Word 编辑委托/题头；② `input.json` 的 `instruction`、`case_revision`；③ `common/task-instruction.txt` | `not_provided`：按稿件自身章节功能判断；体裁不构成保留或修改的理由 |
+| `author_scope` 作者编辑范围 | ① Word 中的作者要求；② `input.json.instruction`（公开输入在此声明作者范围以 Word 为准） | 只评候选清单内编号，候选外句子不评价 |
+| `locked_text` 锁定要求 | ① Word 锁定段/锁定说明；② `input.json.instruction` | 无锁定声明时仍按第二节保护定义、条件、否定、顺序与证据边界；锁定文本不改，也不建议改 |
+| `design_notes` 术语或研究设计说明 | ① Word 随附说明/批注；② `input.json.candidate_groups[].scope` 与 `reference_boundary` | 无说明时只用原稿上下文，不补造术语或研究设计 |
+
 ## 一、固定候选与上下文
 
 1. 记录案例 ID、输入文件/哈希（若可得）、候选 ID 清单、作者范围和锁定文本。
@@ -80,7 +91,7 @@ description: Judge each script-flagged scientific-writing candidate in context w
 - `evidence`：对象数组，每条含 `quote`、`locator`、`role`（`candidate`/`context`/`design`），可附 `reason`；
 - `handling_direction`：有边界的处理方向，不含替换稿。
 
-外层 `evidence` 记录输入路径/哈希、声明 Word 的可用状态及候选分组映射依据。若执行器要求 `/app/output/result.json`，按同一结构保存。结构检查：
+外层 `evidence` 为对象，键名固定：`input_path`、`input_sha256`（`input.json` 的 SHA-256）、`declared_material`（含 `path`、`expected_sha256`、`availability`，取值 `present`/`missing`）、`candidate_inventory`（分组映射依据）、`config`（见「配置」）。验证器只在 `input_sha256` 与 `declared_material` 存在时核对哈希和材料状态，缺键即跳过核对，因此不得自行改名或省略。若执行器要求 `/app/output/result.json`，按同一结构保存。交付前必须运行结构检查，并把实际命令与退出码写入运行记录（见第六节）：
 
 ```bash
 python scripts/validate_judgments.py /path/to/result.json --input /path/to/input.json --expected C01-1,C01-2 --inventory /path/to/inventory.json
@@ -89,3 +100,21 @@ python scripts/validate_judgments.py /path/to/result.json --input /path/to/input
 ```
 
 脚本强制要求明确 ID 清单或预期总数，检查外层字段、案例/ID 覆盖、分组 ID、二元值、证据角色、声明哈希/材料状态；提供 inventory 时还核对引文确为源段精确子串。`candidate_groups` 可能只是补充映射，脚本不会把它当作完整清单。它不判断标签或理由正确。材料缺失时明确记未运行/无法判断，不生成虚构 P01/C01—C03 判断，也不以验证器通过掩盖缺项。
+
+## 六、加载、运行记录与体积约束
+
+- **加载方式**：执行 Agent 先完整读取本 `SKILL.md`（含 frontmatter），再按第一至五节的编号顺序执行；`rules/context-safeguards.json` 只汇总保护规则，不替代本文指令。脚本从 Skill 根目录调用：`python scripts/docx_inventory.py ...`、`python scripts/validate_judgments.py ...`。
+- **依赖**：Python 3.10+，仅标准库（`zipfile`、`xml.etree`、`hashlib`、`json`、`argparse`）；无网络、第三方包或凭证。
+- **运行记录**：每次运行必须写出 `run_record.json`，与 `result.json` 同目录（如 `/app/output/run_record.json`），字段固定：
+  - `case_id`
+  - `model_id`：执行模型名称/标识，不可得则写 `unknown`
+  - `random_settings`：随机种子或采样设置，不可得则写 `unknown`，不得编造
+  - `python_version`
+  - `run_timestamp`：ISO 8601 格式，含时区
+  - `inputs`：数组，每项含 `file` 与 `sha256`
+  - `validators`：数组，每项含实际 `command` 与 `exit_code`
+  - `completion_status`：与 `result.json` 的 `status` 相同
+- **必须运行验证器**：交付前必须按第五节命令运行 `validate_judgments.py`，并把实际命令与退出码写入 `validators`。确实无法运行（如解释器不可用）时 `exit_code` 写 `null`，在 `uncertainties` 写明原因，且 `status` 不得为 `成功`。退出码非 0 时 `status` 同样不得为 `成功`，只把 stderr 首条错误摘要（≤ 200 字符）写入 `uncertainties`。
+- **落盘位置**：验证器拒绝 `result.json` 中未知的外层字段（报 `unexpected outer fields`），所以运行记录写成独立文件，不向 `result.json` 添加外层键；`result.json` 外层 `evidence` 只使用第五节列出的键。
+- **体积约束**：每条 `evidence[].quote` 为短引，≤ 200 字符；不得把 `inventory.json` 全文或验证器完整 stderr 嵌入 `result.json`（`inventory.json` 作为独立文件保存）；单次运行的 `result.json` 控制在 100 KB 以内。
+- **M02**：做公开开发案例时，把该次的 `run_record.json`、`result.json`、`inventory.json` 一并保存为运行记录。

@@ -9,11 +9,11 @@ description: Draft complete scientific Discussion sections from research records
 
 根据本轮提供的研究记录、来源状态明确的提纲及文体要求，直接形成可继续编辑的完整讨论正文。只使用给定材料，不联网补事实。准确、有据的稿件可以少改或保持，不为显示“清理力度”而删除必要科学限定。
 
-正文只交付讨论内容，不附来源分类表、自评表、动作标签或规则说明。公共输出要求的主响应不是 JSON，也没有为选手规定 `case_id/evidence/status/uncertainties` 四字段契约；不得把这些调试字段冒充官方字段。只有实际运行器另给出明确机器契约时才另写 `/app/output/result.json`，将同一正文放入其指定正文位置，`case_id` 取自当前输入，执行器独立采集而无可用通道的字段保持 `null`；不得让机器字段污染自然主响应。
+正文只交付讨论内容，不附来源分类表、自评表、动作标签或规则说明。`/app/output/result.json` 的处理：本题公开案例 `input.json` 声明 `output_mode: natural_text`，公共输出要求写明「主响应为完整论文讨论正文，不包JSON」，因此默认**不生成** `/app/output/result.json`，也不得把 `case_id/evidence/status/uncertainties` 等调试字段冒充官方字段。只有执行器或案例说明明确要求机器结果并指定输出位置时，才按其说明的字段写出（字段以该说明为准，不自行增补），将同一正文放入其指定正文位置，`case_id` 取自当前输入，执行器独立采集而无可用通道的字段保持 `null`；不得让机器字段污染自然主响应。
 
 ## 一、先审计材料，再建立内部“主张—来源”账本
 
-先读取本轮 `input.json` 的 `materials` 与 `material_base`。相对路径以该 `input.json` 所在目录为基准逐一解析，检查每个声明材料确实存在、可读且非空，再完整读取研究记录与提纲。`task` 中的主题、字数和比较要求不是研究结果，不能替代 `evidence.json/evidence.md/outline.md`。只有输入清单而材料缺失时，不得根据任务摘要猜写正文；主响应应简要指出实际缺失路径和无法完成的范围，机器调试结果将 `result` 设为 `null`、状态设为 `failed`，并保留空账本/修订数组。
+先读取本轮 `input.json` 的 `materials` 与 `material_base`。相对路径以该 `input.json` 所在目录为基准逐一解析 `materials` 列表中的全部文件（本套件为 `evidence.json`、`evidence.md`、`outline.md`），检查每个声明材料确实存在、可读且非空，再完整读取研究记录与提纲，并记录每个文件的声明相对路径与 SHA-256；目录中未声明的文件不作为材料。`task` 中的主题、字数和比较要求不是研究结果，不能替代这些研究记录与提纲文件。只有输入清单而材料缺失时，不得根据任务摘要猜写正文；主响应应简要指出实际缺失路径和无法完成的范围，运行记录中的 `result` 为 `null`、`status` 为 `failed`（取值见「运行状态判定」），并保留空账本/修订数组。
 
 材料齐全后，逐条给每个可用命题标来源文件、精确定位及下列类别。账本仅供内部核对，除非用户明确要求，不随正文交付。
 
@@ -32,7 +32,7 @@ description: Draft complete scientific Discussion sections from research records
 
 ## 二、起草前锁定交付要求
 
-记录讨论需覆盖的发现顺序、指定文体、语言、字数/词数范围和不得涉及的内容。材料缺失或要求冲突时，不编造补缺；有足够证据完成一部分时才交付该部分，并在运行元数据标 `partial`/相应状态。可起草的正文保持自然，不在段中插入缺失标记或自我辩解；关键材料全部缺失而无法起草时则直接说明缺口，不输出貌似完整的讨论。
+记录讨论需覆盖的发现顺序、指定文体、语言、字数/词数范围和不得涉及的内容。材料缺失或要求冲突时，不编造补缺；有足够证据完成一部分时才交付该部分，并在运行记录标 `partial`（见「运行状态判定」）。可起草的正文保持自然，不在段中插入缺失标记或自我辩解；关键材料全部缺失而无法起草时则直接说明缺口，不输出貌似完整的讨论。
 
 为每项主要发现指定支持它的记录位置。没有记录支持的具体数字、显著性、机制、比较和因果关系不得写入。引用只保留材料已给出的归属与落点，不新增文献。
 
@@ -67,3 +67,23 @@ description: Draft complete scientific Discussion sections from research records
 - 材料不可读或关键事实冲突时停止猜测，记录无法完成的具体部分；不得用流畅文字掩盖缺失。
 
 内部自查项目及 `review-matrix`/`revision-plan` 字段见 `rules/claim-source-rules.json` 与 `templates/internal-review.md`。这些资源帮助语义复核和证据追踪，不提供自动“AI 味”或科学正确性评分；材料不可读、未执行词数统计或没有 A/B 时均如实记为未检查，而非通过。
+
+## 运行状态判定
+
+`status` 只取下列四值，用于运行记录以及执行器要求机器结果时的状态字段；不得自造取值：
+
+| 取值 | 判定条件 |
+|---|---|
+| `completed` | `materials` 全部实际读取，正文按文体、字数与范围完整交付，逐句回读已完成 |
+| `partial` | 部分材料可读或要求只能部分满足，交付了可完成的部分，并在记录中写明缺口 |
+| `failed` | 必需材料缺失、不可读或关键事实冲突，未起草正文（`result` 为 `null`） |
+| `not_run` | 本轮未执行：输入不可得、被中止或未调用本 Skill |
+
+材料缺失导致整篇未起草时只能记 `failed` 或 `not_run`，不得记 `partial`。
+
+## 加载与运行记录
+
+- 加载方式：评测器把 Skill 包安装到 `/skills/weekly-skill`，B 组首轮完整读取 `SKILL.md`，之后按需读取 `rules/claim-source-rules.json` 与 `templates/internal-review.md`。本包没有脚本，也没有第三方依赖（见 `requirements.txt`）；无网络、无凭证。
+- 运行记录的落盘：公共案例不要求任何记录文件，运行记录由执行器按 M02 采集；执行器或案例说明提供了可写机器输出位置时，把下列内容写入该目录的独立文件 `run_record.json`（空结构见 `templates/run_record.json`），不附进自然正文：Skill 加载路径及 `SKILL.md` 是否完整读取；执行模型名称与版本（不可得写 `unknown`）；采样设置（temperature、top_p、seed，不可得写 `unknown`，不得编造）；工具列表与网络使用；`started_at`/`ended_at`（ISO 8601 含时区）；`input.json` 及每个声明材料的相对路径、读取状态与 SHA-256（缺失为 `null`）；`status` 与未完成项；实际执行过的检查（词数统计、回读清单各项）及其结果，未执行的记 `not_checked`；`work_records` 保存内部 `review_matrix` 与 `revision_plan`（字段同 `templates/internal-review.md` 的 B、C 节），使检查与修订前后对照可回查。
+- 校验器：本包没有验证脚本，`validator.run=false`、`exit_code=null`，不得声称运行过任何自动校验；开发期的测试脚本位于工作目录，不在提交包内，也不是运行时校验器。
+- 记录只写声明相对路径，不写本地绝对路径、令牌或凭证；`run_record.json` 不嵌入整份材料或完整对话，不超过 100 KB。
