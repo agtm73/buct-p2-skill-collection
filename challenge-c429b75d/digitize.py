@@ -381,15 +381,86 @@ def color_mask(crop: np.ndarray, targets: list[tuple[int, int, int]], index: int
     return mask, own
 
 
+def components_touch(a: dict, b: dict, clearance: float) -> bool:
+    """True when the bounding boxes of two components lie within `clearance` pixels."""
+    dx = max(0, max(a["x0"], b["x0"]) - min(a["x1"], b["x1"]))
+    dy = max(0, max(a["y0"], b["y0"]) - min(a["y1"], b["y1"]))
+    return math.hypot(dx, dy) <= clearance
+
+
+def component_clusters(comps: list[dict], clearance: float) -> list[list[dict]]:
+    """Group same-colour components whose bounding boxes lie within `clearance`."""
+    remaining = list(comps)
+    clusters = []
+    while remaining:
+        seed = remaining.pop()
+        cluster = [seed]
+        changed = True
+        while changed:
+            changed = False
+            for comp in list(remaining):
+                if any(components_touch(comp, other, clearance) for other in cluster):
+                    cluster.append(comp)
+                    remaining = [r for r in remaining if r is not comp]
+                    changed = True
+        clusters.append(cluster)
+    return clusters
+
+
+def pixel_gap(a: np.ndarray, b: np.ndarray) -> float:
+    """Smallest pixel distance between two pixel coordinate arrays."""
+    best = float("inf")
+    for start in range(0, len(a), 256):
+        chunk = a[start:start + 256].astype(float)
+        best = min(best, float(np.sqrt(((chunk[:, None, :] - b[None, :, :].astype(float)) ** 2).sum(-1)).min()))
+    return best
+
+
 def extract_line(mask: np.ndarray, distances: np.ndarray, left: float, top: float,
                  xaxis: Axis, yaxis: Axis, max_points: int = 1600) -> tuple[list[dict], dict]:
     comps = [c for c in components(mask) if c["area"] >= 2]
     if not comps:
         return [], {"points": 0, "coverage": 0.0, "reason": "no connected pixels matched series color"}
     widest = max(c["span"] for c in comps)
-    # The main trace and its crossing-broken pieces have large horizontal spans;
-    # a legend handle is normally short and is deliberately excluded.
-    selected = [c for c in comps if c["span"] >= max(3, widest * 0.22) and c["area"] >= max(2, widest * 0.08)]
+    # Proportional span thresholds fail when crossings cut the curve into short
+    # pieces or the series itself is dashed: the legend handle then passes the
+    # cut, and JPEG fragments of the real curve are dropped instead.  A legend
+    # sample is a small group of same-colour pixels far from every other pixel
+    # of that colour; pieces of a curve lie within a few pixels of their
+    # neighbours even when dashed or compression-fragmented.  Drop isolated
+    # small clusters only (bounding boxes are too coarse: a curved component's
+    # box covers the whole legend area).
+    clearance = max(12.0, 0.02 * mask.shape[1])
+    if len(comps) > 1:
+        clusters = component_clusters(comps, clearance)
+
+        def span(cluster):
+            return max(c["x1"] for c in cluster) - min(c["x0"] for c in cluster) + 1
+
+        main = max(span(cluster) for cluster in clusters)
+        keep = []
+        for cluster in clusters:
+            if span(cluster) >= main or span(cluster) >= max(3, 0.08 * mask.shape[1]):
+                keep.extend(cluster)
+                continue
+            inside = np.vstack([c["coords"] for c in cluster])
+            outside = np.vstack([c["coords"] for other in clusters if other is not cluster for c in other])
+            if outside.size == 0 or pixel_gap(inside, outside) <= clearance:
+                keep.extend(cluster)
+        comps = keep or comps
+        # Bounding-box clustering can still fold a legend handle into the
+        # curve cluster, so test every short component on its own pixels.
+        small = [c for c in comps if c["span"] < max(3, 0.08 * mask.shape[1])]
+        dropped = []
+        for comp in small:
+            inside = comp["coords"]
+            outside = np.vstack([c["coords"] for c in comps if c is not comp])
+            if outside.size and pixel_gap(inside, outside) > clearance:
+                dropped.append(comp)
+        if dropped and len(comps) - len(dropped) >= 1:
+            comps = [c for c in comps if not any(c is d for d in dropped)]
+        widest = max(c["span"] for c in comps)
+    selected = comps
     if not selected:
         selected = [max(comps, key=lambda c: (c["span"], c["area"]))]
     selected_mask = np.zeros(mask.shape, dtype=bool)

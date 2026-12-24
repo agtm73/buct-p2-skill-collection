@@ -6,7 +6,7 @@
 
 # 好作品
 
-根目录 `SKILL.md` 给出执行规则，静态入口 `fix_figure.py` 实现全部处理。程序用 `xml.etree.ElementTree` 解析和修改 XML，以 `curve-ai` 为同系列颜色锚点，以 `data.json` 数组顺序建立样品索引；写出前后核对所有 id。文字替换不增删 `text`/`tspan` 元素，曲线 `d` 与坐标不会被重采样。
+根目录 `SKILL.md` 给出执行规则，静态入口 `fix_figure.py` 实现全部处理。程序用 `xml.etree.ElementTree` 解析和修改 XML，以 `curve-ai` 为同系列颜色锚点，以 `data.json` 数组顺序建立样品索引；写出前后核对所有 id。文字替换不增删 `text`/`tspan` 元素，曲线 `d` 与坐标不会被重采样。版面检查按 Arial 字宽、`text-anchor` 和旋转变换估计文字包围盒，只移动峰标签、样品名和卡片名这类位置不与数据绑定的文字。
 
 PNG 优先使用输入包参考转换器，失败时以 PyMuPDF 渲染最终 SVG，再由 Pillow 验证尺寸并写入 dpi。问题清单来自实际比较和实际修改； clean 输入输出空数组。调用方式：
 
@@ -22,6 +22,7 @@ python -X utf8 fix_figure.py <图稿包目录> <输出目录>
 - 输出 `issues.json` 恰好为上述 8 项，每项只有 `element/problem/fix`，没有 `figure_1` 误报。最终 PNG 为 980×1524、300 dpi；用 PyMuPDF 独立重渲染最终 SVG 后逐像素一致。
 - 自建合成回归仍全部通过：干净单栏 0 问题，双栏 2020 px/300 dpi，人工损坏案例恰好检出预期 9 个元素；定向测试覆盖 PDF 下标、Matplotlib 字号、颜色锚点和失败导出器。
 - 第四轮 `work/test_hidden_variants.py` 的 12 个变体全部通过，覆盖三样品、非端点刻度、部分错误图例、小数化学式、CSS/属性优先级、下标字号、命名空间、物理单位、缺失/损坏 PNG、非零参考导出器和异常 JSON。备份 `versions/v3/fix_figure.py` 在其中 10 个案例上可复现失败；缺失/损坏 PNG 加失败导出器这一组旧版已通过。
-- 测试命令为 `python -X utf8 work/test_public_case.py --run --output work/public_v4_out`、`python -X utf8 work/test_s01.py`、`python -X utf8 work/test_regressions_v2.py` 和 `python -X utf8 work/test_hidden_variants.py`。测试文件和输出不进入提交包。
+- 第五轮补齐题面第 15 行的版面规则（文字不压曲线或卡片竖线、不互相重叠、不超出画布）。新增 `work/test_layout_variants.py` 在真实公开图稿包上注入三种冲突：样品名压到峰标签、峰标签压到曲线、卡片名超出画布，并用独立字宽模型复核修复结果；三种均被检出并以最小位移修复，干净副本仍为原 8 项。公开案例在新增检测下没有产生任何新问题，说明检测没有误报。旧版 `versions/v4/fix_figure.py` 对这三种冲突均不报告。
+- 测试命令为 `python -X utf8 work/test_public_case.py --run --output work/public_v4_out`、`python -X utf8 work/test_s01.py`、`python -X utf8 work/test_regressions_v2.py`、`python -X utf8 work/test_hidden_variants.py` 和 `python -X utf8 work/test_layout_variants.py`。测试文件和输出不进入提交包。
 
-仍有限制：复杂外部 CSS、非线性横轴、缺失模板 id 和约定外任意图稿不在可靠处理范围内；隐藏案例的自动文字重叠检测和特殊卡片排版仍有风险。未提交平台，未声称隐藏案例得分。
+仍有限制：复杂外部 CSS、非线性横轴、缺失模板 id 和约定外任意图稿不在可靠处理范围内；文字包围盒按 Arial 字宽估计，字体替换或多行 `tspan` 排版可能使估计偏差；刻度、轴标题和分图编号与数据绑定，发现冲突只报告不移动。验收要求全部隐藏图稿包同时通过，以上本地结果不代表隐藏案例已通过。未提交平台。

@@ -38,18 +38,48 @@ def find_column(columns, aliases=(), tokens=()):
     return None
 
 
-def capacity_factor(name):
+def infer_capacity_factor(values, mass_g):
+    """Unit for a capacity column whose header carries no Ah/mAh marker.
+
+    The specific capacity of a battery half-cycle lies well above 20 mAh g-1.
+    If reading the raw values as mAh gives less than that, they must be Ah.
+    """
+    finite = np.asarray([v for v in values if v is not None and np.isfinite(v)], float)
+    peak = float(np.abs(finite).max()) if finite.size else 0.0
+    return 1000.0 if mass_g > 0 and peak / mass_g < 20.0 else 1.0
+
+
+def capacity_factor(name, values=None, mass_g=None):
     text = str(name).lower().replace(" ", "").replace("·", ".")
     if "mah" in text or "ma.h" in text:
         return 1.0
     if re.search(r"(?:\(|/|\[)ah(?:\)|$|\])", text):
         return 1000.0
+    if values is not None and mass_g:
+        return infer_capacity_factor(values, mass_g)
     raise ValueError(f"Capacity column has no supported Ah/mAh unit: {name}")
 
 
-def voltage_factor(name):
+def infer_voltage_factor(values):
+    """Unit for a voltage column whose header carries no V/mV marker.
+
+    Real electrode potentials are a few volts; millivolt records are in the
+    thousands. Isolated sentinel rows never move the median.
+    """
+    finite = np.asarray([v for v in values if v is not None and np.isfinite(v)], float)
+    median = float(np.median(np.abs(finite))) if finite.size else 0.0
+    return 0.001 if median >= 100.0 else 1.0
+
+
+def voltage_factor(name, values=None):
     text = str(name).lower().replace(" ", "")
-    return 0.001 if "mv" in text else 1.0
+    if "mv" in text:
+        return 0.001
+    if re.search(r"(?:\(|/|\[)v(?:\)|$|\])", text):
+        return 1.0
+    if values is not None:
+        return infer_voltage_factor(values)
+    return 1.0
 
 
 def direction(step, current):
@@ -110,17 +140,161 @@ def choose_columns(columns):
             if "cap" in key or "容量" in key:
                 capacity = col
                 break
-    missing = [name for name, col in (("cycle", cycle), ("voltage", voltage))
-               if col is None]
-    if step is None and current is None:
-        missing.append("step or current")
-    if capacity is None and charge_cap is None and discharge_cap is None:
-        missing.append("capacity")
-    if missing:
-        raise ValueError("Missing required CSV columns: " + ", ".join(missing))
     return {"cycle": cycle, "step": step, "current": current,
             "voltage": voltage, "capacity": capacity,
             "charge_capacity": charge_cap, "discharge_capacity": discharge_cap}
+
+
+def infer_columns(rows, columns, cols, mass_g):
+    """Fill column roles that header keywords could not identify.
+
+    Roles are inferred from what the column contains, not what it is called:
+    the cycle counter is an integer column that never decreases and has few
+    distinct values; the step column is a short categorical column; capacity
+    columns only rise and reset to zero; current is nearly constant per phase;
+    voltage is the remaining varying column. Header matches always win.
+    """
+    values = {col: numbers([row.get(col) for row in rows]) for col in columns}
+
+    def finite(col):
+        return values[col][np.isfinite(values[col])]
+
+    numeric = [col for col in columns if finite(col).size >= max(1, len(rows) // 2)]
+    taken = {v for v in cols.values() if isinstance(v, str)}
+
+    def claim(col):
+        taken.add(col)
+
+    if cols["cycle"] is None:
+        best = None
+        for col in numeric:
+            if col in taken:
+                continue
+            v = finite(col)
+            if v.size < 2 or np.abs(v - np.rint(v)).max() > 1e-6:
+                continue
+            if (np.diff(v) < -1e-9).any():
+                continue
+            distinct = np.unique(v).size
+            if distinct < 1 or distinct > max(2, v.size // 2):
+                continue
+            if best is None or distinct < best[0]:
+                best = (distinct, col)
+        if best:
+            cols["cycle"] = best[1]
+            claim(best[1])
+
+    if cols["step"] is None:
+        best = None
+        for col in columns:
+            if col in taken or col in numeric:
+                continue
+            texts = [str(row.get(col, "")).strip() for row in rows]
+            distinct = len(set(texts))
+            if distinct < 1 or distinct > 30:
+                continue
+            changes = sum(1 for a, b in zip(texts, texts[1:]) if a != b)
+            if changes > len(rows) * 0.9:
+                continue
+            if best is None or distinct < best[0]:
+                best = (distinct, col)
+        if best:
+            cols["step"] = best[1]
+            claim(best[1])
+
+    def constancy(col):
+        v = finite(col)
+        return float((np.diff(v) == 0).mean()) if v.size > 1 else 0.0
+
+    def zero_on_rests(col):
+        if not cols["step"]:
+            return True
+        rests = [values[col][i] for i, row in enumerate(rows)
+                 if direction(row[cols["step"]], None) == "rest"]
+        rests = [x for x in rests if np.isfinite(x)]
+        return not rests or sum(1 for x in rests if x == 0) >= 0.8 * len(rests)
+
+    if cols["current"] is None:
+        # Current is held constant within a phase and is zero on rest rows; a
+        # cumulative capacity column keeps its last value through a rest.
+        signed = [(constancy(c), np.unique(finite(c)).size, c) for c in numeric
+                  if c not in taken and (finite(c) < 0).any()]
+        steadied = [(constancy(c), np.unique(finite(c)).size, c) for c in numeric
+                    if c not in taken and (finite(c) == 0).any()
+                    and np.unique(finite(c)).size <= 4 and zero_on_rests(c)]
+        pool = [x for x in signed if x[0] >= 0.3] or steadied or signed
+        if pool:
+            cols["current"] = max(pool)[2]
+            claim(cols["current"])
+
+    if cols["capacity"] is None and cols["charge_capacity"] is None \
+            and cols["discharge_capacity"] is None:
+        capacity_like = []
+        for col in numeric:
+            if col in taken:
+                continue
+            v = finite(col)
+            if v.size < 3 or (v < 0).any() or np.unique(v).size < 2:
+                continue
+            peak = float(v.max())
+            # Capacity counts up from zero and drops back to zero; counters,
+            # voltages and times never touch zero again.
+            if peak <= 0 or float(v.min()) > 1e-3 * peak or v[0] > 0.05 * peak:
+                continue
+            diff = np.diff(v)
+            drops = diff < -1e-12
+            resets = drops & (v[1:] <= 1e-3 * peak)
+            if (diff > 1e-12).sum() >= 2 and resets.sum() >= 1 and drops.sum() == resets.sum():
+                capacity_like.append(col)
+        if len(capacity_like) >= 3:
+            raise ValueError("Ambiguous capacity columns: " + ", ".join(capacity_like))
+        if len(capacity_like) == 1:
+            cols["capacity"] = capacity_like[0]
+            claim(capacity_like[0])
+        elif len(capacity_like) == 2:
+            def polarity(col):
+                votes = []
+                v = values[col]
+                for idx in range(1, len(v)):
+                    if not (np.isfinite(v[idx]) and np.isfinite(v[idx - 1])
+                            and v[idx] > v[idx - 1] + 1e-12):
+                        continue
+                    if cols["step"]:
+                        votes.append(direction(rows[idx][cols["step"]], None))
+                    elif cols["current"] and np.isfinite(values[cols["current"]][idx]):
+                        sign = np.sign(values[cols["current"]][idx])
+                        votes.append("charge" if sign > 0 else "discharge" if sign < 0 else None)
+                votes = [x for x in votes if x in ("charge", "discharge")]
+                return sum(1 for x in votes if x == "charge") - sum(1 for x in votes if x == "discharge")
+            first, second = capacity_like
+            score = polarity(first)
+            if score > 0:
+                cols["charge_capacity"], cols["discharge_capacity"] = first, second
+            elif score < 0:
+                cols["discharge_capacity"], cols["charge_capacity"] = first, second
+            else:
+                raise ValueError("Cannot tell charge from discharge capacity columns")
+            claim(first)
+            claim(second)
+
+    if cols["voltage"] is None:
+        best = None
+        for col in numeric:
+            if col in taken:
+                continue
+            v = finite(col)
+            if v.size < 3 or np.unique(v).size < 2:
+                continue
+            if not (np.diff(v) < -1e-12).any():
+                continue
+            distinct = np.unique(v).size
+            if best is None or distinct > best[0]:
+                best = (distinct, col)
+        if best:
+            cols["voltage"] = best[1]
+    cols["_values"] = values
+    cols["_mass_g"] = mass_g
+    return cols
 
 
 def number(value):
@@ -157,7 +331,9 @@ def build_half(group, which, cols, mass_g):
             return None
         return finite_xy([row[cols["voltage"]] for row in selected_rows],
                          [row[dual_col] for row in selected_rows],
-                         voltage_factor(cols["voltage"]), capacity_factor(dual_col), mass_g)
+                         voltage_factor(cols["voltage"], cols.get("_values", {}).get(cols["voltage"])),
+                         capacity_factor(dual_col, cols.get("_values", {}).get(dual_col),
+                                         cols.get("_mass_g")), mass_g)
     if cols["capacity"] is None:
         return None
     current_values = (numbers([row[cols["current"]] for row in group])
@@ -165,8 +341,9 @@ def build_half(group, which, cols, mass_g):
     steps = [row[cols["step"]] for row in group] if cols["step"] else [None] * len(group)
     volts = numbers([row[cols["voltage"]] for row in group])
     caps = numbers([row[cols["capacity"]] for row in group])
-    c_factor = capacity_factor(cols["capacity"])
-    v_factor = voltage_factor(cols["voltage"])
+    c_factor = capacity_factor(cols["capacity"], cols.get("_values", {}).get(cols["capacity"]),
+                               cols.get("_mass_g"))
+    v_factor = voltage_factor(cols["voltage"], cols.get("_values", {}).get(cols["voltage"]))
     segments = []
     active = None
     last_end = {"charge": 0.0, "discharge": 0.0}
@@ -258,6 +435,15 @@ def run(csv_path, request_path, out):
     if not rows:
         raise ValueError("CSV contains no data rows")
     cols = choose_columns(columns)
+    cols = infer_columns(rows, columns, cols, mass_g)
+    missing = [name for name, col in (("cycle", cols["cycle"]), ("voltage", cols["voltage"]))
+               if col is None]
+    if cols["step"] is None and cols["current"] is None:
+        missing.append("step or current")
+    if all(cols[k] is None for k in ("capacity", "charge_capacity", "discharge_capacity")):
+        missing.append("capacity")
+    if missing:
+        raise ValueError("Missing required CSV columns: " + ", ".join(missing))
     cycle_groups = {}
     for row in rows:
         cycle = number(row[cols["cycle"]])

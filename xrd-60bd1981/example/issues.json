@@ -1,0 +1,42 @@
+[
+  {
+    "element": "plabel-3-2",
+    "problem": "文字与 data.json 不一致（原值：'52.0'）",
+    "fix": "按 data.json 修正为 '51.0'"
+  },
+  {
+    "element": "card-3",
+    "problem": "化学式计量数未使用下标",
+    "fix": "仅将化学式计量数改为下标，卡片编号保持基线"
+  },
+  {
+    "element": "legend-1",
+    "problem": "颜色与同一样品在分图 (a) 中的曲线不一致",
+    "fix": "统一为同一样品曲线颜色 #2ca02c，不改变几何坐标"
+  },
+  {
+    "element": "legend-2",
+    "problem": "颜色与同一样品在分图 (a) 中的曲线不一致",
+    "fix": "统一为同一样品曲线颜色 #d62728，不改变几何坐标"
+  },
+  {
+    "element": "legend-3",
+    "problem": "颜色与同一样品在分图 (a) 中的曲线不一致",
+    "fix": "统一为同一样品曲线颜色 #1f77b4，不改变几何坐标"
+  },
+  {
+    "element": "panel-a",
+    "problem": "文字字号 10 不在 6–8 pt 要求内",
+    "fix": "将该文字设为 7 pt；保留文字内容和位置"
+  },
+  {
+    "element": "panel-b",
+    "problem": "文字字号 10 不在 6–8 pt 要求内",
+    "fix": "将该文字设为 7 pt；保留文字内容和位置"
+  },
+  {
+    "element": "figure.png",
+    "problem": "PNG 分辨率为 150.012 dpi，低于 300 dpi",
+    "fix": "从修复后的 figure.svg 以 300 dpi 重新导出"
+  }
+]

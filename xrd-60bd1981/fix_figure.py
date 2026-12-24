@@ -219,6 +219,132 @@ def expected_tick_text(value: float) -> str:
     return f"{value:.10g}"
 
 
+# Arial advance widths in em for a conservative text-box estimate.  Unknown
+# characters fall back to a slightly narrow default so that a borderline
+# layout is not reported as an overlap (任务书: 报了不存在的问题也算错).
+_ARIAL_EM = {**{c: 0.556 for c in "0123456789"}, ".": 0.278, ",": 0.278, "(": 0.333,
+             ")": 0.333, "-": 0.333, "+": 0.584, "#": 0.556, "%": 0.889, " ": 0.278,
+             "/": 0.278, ":": 0.278, ";": 0.278, "'": 0.191, '"': 0.355, "°": 0.4}
+for _c in "ILijl":
+    _ARIAL_EM[_c] = 0.278
+for _c in "MWmw":
+    _ARIAL_EM[_c] = 0.85
+for _c in "₀₁₂₃₄₅₆₇₈₉":
+    _ARIAL_EM[_c] = 0.4
+MOVABLE_PREFIXES = ("plabel-", "name-", "card-")
+
+
+def text_width_em(content: str) -> float:
+    total = 0.0
+    for ch in content:
+        if ch in _ARIAL_EM:
+            total += _ARIAL_EM[ch]
+        elif "\u4e00" <= ch <= "\u9fff":
+            total += 1.0
+        elif ch.isupper():
+            total += 0.65
+        elif ch.islower():
+            total += 0.5
+        else:
+            total += 0.55
+    return total * 0.9
+
+
+def canvas_box(root: ET.Element) -> tuple[float, float, float, float] | None:
+    view = root.get("viewBox")
+    if view:
+        parts = [float(v) for v in re.split(r"[,\s]+", view.strip()) if v]
+        if len(parts) == 4 and parts[2] > 0 and parts[3] > 0:
+            return parts[0], parts[1], parts[0] + parts[2], parts[1] + parts[3]
+    return None
+
+
+def text_box(group: ET.Element, text: ET.Element, parents: dict,
+             width_scale: float = 1.0, gap: float = 0.0) -> tuple[float, float, float, float] | None:
+    size = font_size(group, text)
+    size = size[0] if size else 7.0
+    try:
+        x, y = float(text.get("x", 0)), float(text.get("y", 0))
+    except ValueError:
+        return None
+    content = "".join(text.itertext())
+    # The width table is deliberately narrow for detection (no false alarms);
+    # repair validation passes a wider scale so the moved text is really clear.
+    width = text_width_em(content) * size * width_scale
+    height = 1.15 * size
+    anchor = (presentation(text, "text-anchor", text) or text.get("text-anchor") or "start").strip()
+    x0 = {"middle": x - width / 2, "end": x - width}.get(anchor, x)
+    corners = [(x0 - gap, y - 0.9 * size - gap), (x0 + width + gap, y - 0.9 * size - gap),
+               (x0 + width + gap, y + 0.25 * size + gap), (x0 - gap, y + 0.25 * size + gap)]
+    angle = 0.0
+    node = text
+    while node is not None:
+        match = re.fullmatch(r"\s*rotate\(\s*([-+0-9.eE]+)(?:\s+[-+0-9.eE]+\s+[-+0-9.eE]+)?\s*\)", node.get("transform", "") or "")
+        if match:
+            angle = float(match.group(1))
+            break
+        node = parents.get(node)
+    if angle:
+        rad = math.radians(angle)
+        rotated = [(x + (px - x) * math.cos(rad) - (py - y) * math.sin(rad),
+                    y + (px - x) * math.sin(rad) + (py - y) * math.cos(rad)) for px, py in corners]
+        corners = rotated
+    xs = [p[0] for p in corners]
+    ys = [p[1] for p in corners]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def shrink(box, fraction=0.1):
+    x0, y0, x1, y1 = box
+    dx, dy = (x1 - x0) * fraction, (y1 - y0) * fraction
+    return x0 + dx, y0 + dy, x1 - dx, y1 - dy
+
+
+def boxes_overlap(a, b) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def line_segments(group: ET.Element) -> list[tuple[float, float, float, float]]:
+    segments = []
+    for element in group.iter():
+        tag = local(element.tag)
+        if tag == "line":
+            try:
+                segments.append((float(element.get("x1")), float(element.get("y1")),
+                                 float(element.get("x2")), float(element.get("y2"))))
+            except (TypeError, ValueError):
+                continue
+        elif tag == "path":
+            d = element.get("d", "")
+            if re.search(r"[^MmLl0-9eE+\-.,\s]", d):
+                continue  # curves/arc commands: geometry not reduced to segments
+            points = [(float(a), float(b)) for a, b in re.findall(r"[MmLl]\s*([-+0-9.eE]+)[, ]+([-+0-9.eE]+)", d)]
+            segments.extend((p[0], p[1], q[0], q[1]) for p, q in zip(points, points[1:]))
+    return segments
+
+
+def segment_hits_box(segment, box) -> bool:
+    # Liang-Barsky clipping of one segment against the box.
+    x0, y0, x1, y1 = segment
+    dx, dy = x1 - x0, y1 - y0
+    t0, t1 = 0.0, 1.0
+    for p, q in ((-dx, x0 - box[0]), (dx, box[2] - x0), (-dy, y0 - box[1]), (dy, box[3] - y0)):
+        if p == 0:
+            if q < 0:
+                return False
+            continue
+        t = q / p
+        if p < 0:
+            if t > t1:
+                return False
+            t0 = max(t0, t)
+        else:
+            if t < t0:
+                return False
+            t1 = min(t1, t)
+    return t0 <= t1
+
+
 class Repair:
     def __init__(self, root: ET.Element, data: dict):
         self.root = root
@@ -386,6 +512,141 @@ class Repair:
                             tspan.attrib.pop("style", None)
                         self.record(element_id, "PDF 卡片编号被设为下标", "恢复卡片编号基线并继承正文字号")
 
+    def layout_items(self):
+        """Every text with its owning element id and current box."""
+        items = []
+        for text in [e for e in self.root.iter() if local(e.tag) == "text"]:
+            owner = self.parents.get(text)
+            while owner is not None and not owner.get("id"):
+                owner = self.parents.get(owner)
+            if owner is None:
+                continue
+            box = text_box(owner, text, self.parents)
+            if box is not None:
+                items.append((owner.get("id"), text, box))
+        return items
+
+    def layout_conflicts(self, items, canvas):
+        """Return (text-text, text-line, out-of-canvas) conflicts for the current layout."""
+        pairs, hits, outside = [], [], []
+        for index, (element_id, text, box) in enumerate(items):
+            true_box = text_box(self.groups.get(element_id, self.root), text, self.parents, 1 / 0.9) if element_id in self.groups else box
+            if canvas and (true_box[0] < canvas[0] or true_box[1] < canvas[1] or true_box[2] > canvas[2] or true_box[3] > canvas[3]):
+                outside.append((element_id, text))
+            for other_id, _other, other_box in items[index + 1:]:
+                if boxes_overlap(shrink(box), shrink(other_box)):
+                    pairs.append((element_id, text, other_id))
+            for group_id, group in self.groups.items():
+                if not group_id.startswith(("curve-", "sticks-", "leghandle-")):
+                    continue
+                inner = shrink(box, 0.15)
+                if any(segment_hits_box(segment, inner) for segment in line_segments(group)):
+                    hits.append((element_id, text, group_id))
+        return pairs, hits, outside
+
+    def layout_check(self) -> None:
+        """任务书: 文字不能压在曲线或卡片竖线上，不能互相重叠，不能超出画布.
+
+        Only labels whose position is not tied to data (peak labels, sample
+        names, card names) are moved, by the smallest shift that clears every
+        conflict; ticks, axis titles and panel captions keep their places.
+        """
+        canvas = canvas_box(self.root)
+        moved: set[str] = set()
+        for _ in range(6):
+            items = self.layout_items()
+            pairs, hits, outside = self.layout_conflicts(items, canvas)
+            if not pairs and not hits and not outside:
+                return
+            progress = False
+            candidates = []
+            for element_id, text, other_id in pairs:
+                candidates.append((element_id, text, f"与 {other_id} 文字重叠"))
+            for element_id, text, group_id in hits:
+                candidates.append((element_id, text, f"压在 {group_id} 的曲线或竖线上"))
+            for element_id, text in outside:
+                candidates.append((element_id, text, "超出画布"))
+            for element_id, text, why in candidates:
+                if element_id not in self.groups or not element_id.startswith(MOVABLE_PREFIXES):
+                    continue
+                original = (float(text.get("x", 0)), float(text.get("y", 0)))
+                preferred = -1.0 if element_id.startswith(("plabel-", "name-")) else 1.0
+
+                def conflicts(box):
+                    if canvas and (box[0] < canvas[0] or box[1] < canvas[1] or box[2] > canvas[2] or box[3] > canvas[3]):
+                        return True
+                    for other_id, _other, other_box in items:
+                        if other_id != element_id and boxes_overlap(box, other_box):
+                            return True
+                    for group_id, group in self.groups.items():
+                        if group_id.startswith(("curve-", "sticks-", "leghandle-")) and any(
+                                segment_hits_box(s, box) for s in line_segments(group)):
+                            return True
+                    return False
+
+                def candidate_box():
+                    return text_box(self.groups[element_id], text, self.parents, 1.1, 1.0)
+
+                shifts = []
+                if why == "超出画布" and canvas:
+                    # Bring the box just inside the canvas first, then test it.
+                    box = candidate_box()
+                    dx = dy = 0.0
+                    if box[2] > canvas[2]:
+                        dx = canvas[2] - box[2]
+                    elif box[0] < canvas[0]:
+                        dx = canvas[0] - box[0]
+                    if box[3] > canvas[3]:
+                        dy = canvas[3] - box[3]
+                    elif box[1] < canvas[1]:
+                        dy = canvas[1] - box[1]
+                    shifts.append((dx, dy))
+                    for step in [0.5 * k for k in range(1, 13)]:
+                        shifts.append((dx, dy + preferred * step))
+                        shifts.append((dx, dy - preferred * step))
+                for step in [0.5 * k for k in range(1, 25)]:
+                    shifts.append((0.0, preferred * step))
+                for dx in (1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 4.0, -4.0, 6.0, -6.0):
+                    for step in [0.5 * k for k in range(1, 13)]:
+                        shifts.append((dx, preferred * step))
+                for step in [0.5 * k for k in range(1, 25)]:
+                    shifts.append((0.0, -preferred * step))
+                for step in [0.5 * k for k in range(1, 25)]:
+                    shifts.append((-step, 0.0))
+                    shifts.append((step, 0.0))
+                resolved = None
+                seen = set()
+                for dx, dy in shifts:
+                    if (dx, dy) in seen:
+                        continue
+                    seen.add((dx, dy))
+                    text.set("x", f"{original[0] + dx:g}")
+                    text.set("y", f"{original[1] + dy:g}")
+                    if not conflicts(candidate_box()):
+                        resolved = (dx, dy)
+                        break
+                if resolved is None:
+                    text.set("x", f"{original[0]:g}")
+                    text.set("y", f"{original[1]:g}")
+                    continue
+                progress = True
+                new_box = text_box(self.groups[element_id], text, self.parents)
+                items = [(oid, ot, new_box if oid == element_id else ob) for oid, ot, ob in items]
+                key = f"{element_id}:{why}"
+                if key not in moved:
+                    moved.add(key)
+                    direction = []
+                    if resolved[1]:
+                        direction.append(f"{'上' if resolved[1] < 0 else '下'}移 {abs(resolved[1]):g} pt")
+                    if resolved[0]:
+                        direction.append(f"{'左' if resolved[0] < 0 else '右'}移 {abs(resolved[0]):g} pt")
+                    self.record(element_id, f"文字{why}", f"将文字{'、'.join(direction)}，内容与字号不变")
+            if not progress:
+                for element_id, _text, why in candidates:
+                    if not element_id.startswith(MOVABLE_PREFIXES):
+                        self.record(element_id, f"文字{why}", "该文字位置与数据绑定，未自动移动；需人工调整版面")
+                return
+
     def run(self) -> list[dict]:
         samples = self.data.get("samples", [])
         for i, sample in enumerate(samples, 1):
@@ -404,6 +665,7 @@ class Repair:
         self.colors_check()
         self.card_baseline_check()
         self.fonts_check()
+        self.layout_check()
         ordered = []
         for item in self.issues.values():
             ordered.append({"element": item["element"], "problem": "；".join(item["problem"]), "fix": "；".join(item["fix"])})
