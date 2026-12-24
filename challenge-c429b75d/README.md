@@ -4,11 +4,15 @@
 
 ## 调用
 
+Harbor 中首选自动闭环入口：
+
 ```bash
-python -X utf8 digitize.py IMAGE META_JSON OUTPUT_DIR
+python -X utf8 run_case.py
 ```
 
-依赖为 Python 3、numpy 和 Pillow，无外网、无安装步骤、无凭证。入口直接运行，无需生成临时脚本。
+它默认读取 `/input/case.json`、`/input/task.md` 和唯一图片/`meta.json`，写入 `/app/output`，并核验结果契约。没有 `python` 时用 `python3`；挂载路径不存在时运行本目录的 `run_case.py`。无 case 时会打印用法并非零退出，受控失败会在 `result.json` 列出缺失项。
+
+底层算法入口仍为 `python -X utf8 digitize.py IMAGE META_JSON OUTPUT_DIR`，供明确已知输入路径的本地回归使用。依赖为 Python 3、numpy 和 Pillow，无外网、无安装步骤、无凭证。入口直接运行，无需生成临时脚本。
 
 ## 输入
 

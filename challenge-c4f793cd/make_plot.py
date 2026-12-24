@@ -265,7 +265,11 @@ def run(raw_path, design_path, out):
         return dict(zip(unit_ids, offsets))
 
     shared_jitter = evenly_spaced_jitter(units)
-    fig, ax = plt.subplots(figsize=(width / 2.54, 7.2 / 2.54))
+    long_groups = any(len(group) > 12 for group in groups)
+    # Vertical anchored labels avoid the SVG right-alignment translation bug
+    # and fit narrow multi-group canvases without changing the group text.
+    figure_height = 7.9 if long_groups else 7.2
+    fig, ax = plt.subplots(figsize=(width / 2.54, figure_height / 2.54))
     point_records = []
     colors = plt.cm.Set2(np.linspace(0, 0.85, len(groups)))
     for gi, group in enumerate(groups):
@@ -311,10 +315,12 @@ def run(raw_path, design_path, out):
         ax.yaxis.set_major_formatter(mticker.LogFormatter(base=10, labelOnlyBase=True))
         ax.yaxis.set_minor_formatter(mticker.LogFormatter(base=10, labelOnlyBase=False))
     for gi, summary in enumerate(summaries):
-        ax.text(gi, 1.02, f"n = {summary['n']}", transform=ax.get_xaxis_transform(),
+        # Keep n clear of a possible ScalarFormatter scale/offset annotation.
+        ax.text(gi, 1.08, f"n = {summary['n']}", transform=ax.get_xaxis_transform(),
                 ha="center", va="bottom", fontsize=7)
-    if any(len(group) > 12 for group in groups):
-        plt.setp(ax.get_xticklabels(), rotation=20, ha="right")
+    if long_groups:
+        plt.setp(ax.get_xticklabels(), rotation=90, ha="right", va="top",
+                 rotation_mode="anchor")
     all_values = [p["value"] for p in point_records]
     all_values += [s[k] for s in summaries for k in ("lower", "upper") if s[k] is not None]
     lo, hi = min(all_values), max(all_values)
@@ -327,7 +333,8 @@ def run(raw_path, design_path, out):
         pad = (hi - lo) * 0.12 if hi > lo else max(1.0, abs(hi) * 0.15)
         ax.set_ylim(lo - pad, hi + pad)
     ax.spines[["top", "right"]].set_visible(False)
-    fig.subplots_adjust(left=0.18, right=0.97, top=0.84, bottom=0.25)
+    fig.subplots_adjust(left=0.18, right=0.97, top=0.84,
+                        bottom=0.52 if long_groups else 0.25)
     fig.savefig(out / "figure.svg")
     fig.savefig(out / "figure.png", dpi=600)
     plt.close(fig)

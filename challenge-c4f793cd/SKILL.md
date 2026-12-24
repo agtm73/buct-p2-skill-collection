@@ -29,7 +29,7 @@ Successful outputs are `figure.svg`, `figure.png` (600 dpi), `caption.txt`, meas
 
 ## Figure and caption contract
 
-- Use configured group order and `y_label`, requested width, height 7.2 cm, Arial 7 pt, linear x positions, and `svg.fonttype=none`. For log axes, use plain `LogFormatter` for major/minor ticks rather than scientific MathText, whose automatically reduced exponents violate the 6–8 pt rule. Set y-limits from all unit points and both error endpoints so nothing is clipped.
+- Use configured group order and `y_label`, requested width, height 7.2 cm (at most 8 cm for long group labels), Arial 7 pt, linear x positions, and `svg.fonttype=none`. Long labels use anchored vertical rotation and a larger bottom margin rather than truncation; n labels sit above any automatic y-axis scale/offset annotation. For log axes, use plain `LogFormatter` for major/minor ticks rather than scientific MathText, whose automatically reduced exponents violate the 6–8 pt rule. Set y-limits from all unit points and both error endpoints so nothing is clipped.
 - Each biological unit has its own `pts-...` marker, each center a `mean-...` marker, and each defined error line/cap an `err-...` ID. Pair lines appear only for `paired=true`. Mark each group with `n = <integer>`.
 - `caption.txt` must state arithmetic or geometric mean, exactly one of SD/SEM/95% CI, that points/n represent independent biological samples using `unit_name`, and per-group n. If technical replicates exist, describe their aggregation. For log scale, state log10 analysis and back-transformation. For paired data, state the meaning of connecting lines and complete-case exclusion.
 
