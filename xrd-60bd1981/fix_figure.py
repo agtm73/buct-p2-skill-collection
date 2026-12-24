@@ -20,7 +20,13 @@ SVG = "http://www.w3.org/2000/svg"
 ET.register_namespace("", SVG)
 ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
 SUB = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
-FORMULA = re.compile(r"^(?:[A-Z][a-z]?\d*)+(?:[·](?:[A-Z][a-z]?\d*)+)*$")
+# Decimal stoichiometries are explicit in the public task (for example
+# LiNi0.5Mn1.5O4).  Keep the accepted grammar deliberately narrower than a
+# general chemical parser so ordinary multi-word sample names are untouched.
+FORMULA = re.compile(
+    r"^(?:[A-Z][a-z]?(?:\d+(?:\.\d+)?)?)+"
+    r"(?:[·](?:[A-Z][a-z]?(?:\d+(?:\.\d+)?)?)+)*$"
+)
 NUMBER = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
 
 
@@ -80,11 +86,14 @@ def style_map(element: ET.Element) -> dict[str, str]:
 def presentation(element: ET.Element, prop: str, stop: ET.Element) -> str | None:
     current: ET.Element | None = element
     while current is not None:
-        if prop in current.attrib:
-            return current.get(prop)
+        # Inline CSS has higher specificity than a presentation attribute.
+        # Reading the attribute first both misdiagnoses correct labels and can
+        # choose the wrong sample colour when both forms are present.
         value = style_map(current).get(prop)
         if value is not None:
             return value
+        if prop in current.attrib:
+            return current.get(prop)
         if current is stop:
             break
         # ElementTree has no parent pointers; callers normally pass the group itself
@@ -94,9 +103,10 @@ def presentation(element: ET.Element, prop: str, stop: ET.Element) -> str | None
 
 
 def group_presentation(group: ET.Element, prop: str) -> str | None:
-    if prop in group.attrib:
-        return group.get(prop)
-    return style_map(group).get(prop)
+    value = style_map(group).get(prop)
+    if value is not None:
+        return value
+    return group.get(prop)
 
 
 def effective(element: ET.Element, group: ET.Element, prop: str) -> str | None:
@@ -169,12 +179,10 @@ def recolor(group: ET.Element, color: str) -> bool:
             if not same_color(old, color):
                 set_style_property(element, prop, color)
                 changed = True
-    # Also update group declarations so future children inherit the corrected color.
-    for prop in ("stroke", "fill"):
-        old = group_presentation(group, prop)
-        if old and old.lower() not in {"none", "transparent"} and not same_color(old, color):
-            set_style_property(group, prop, color)
-            changed = True
+    # Do not rewrite a contradictory but visually inert parent declaration when
+    # every drawable already has the correct explicit colour.  Existing children
+    # that inherit a bad group colour are handled above via effective(), so this
+    # remains sufficient without inventing an issue for invisible XML metadata.
     return changed
 
 
@@ -232,7 +240,11 @@ class Repair:
         desired = format_card(expected) if kind == "card" else (format_formula(expected) if kind in {"name", "legend"} else expected)
         actual = group_text(group)
         content_bad = norm_text(actual) != norm_text(expected)
-        formula_bad = kind in {"name", "legend", "card"} and actual != desired and norm_text(actual) == norm_text(expected)
+        # Normalisation is for comparing content, not for inventing a chemical
+        # subscript problem.  Multi-word names with equivalent whitespace and an
+        # already subscripted decimal formula must remain untouched.
+        formula_bad = (kind in {"name", "legend", "card"} and desired != expected
+                       and actual != desired and norm_text(actual) == norm_text(expected))
         if content_bad or formula_bad:
             replace_group_text(group, desired)
             if content_bad:
@@ -335,12 +347,17 @@ class Repair:
                 value, _unit = size
                 if 6.0 <= value <= 8.0:
                     continue
-                # A true chemical subscript may be smaller. PDF numbers may not use this exception.
-                smaller_chemical = value < 6.0 and any(
-                    local(t.tag) == "tspan" and (t.get("baseline-shift", "").lower() in {"sub", "subscript"})
-                    and not re.search(r"PDF|#|-", "".join(t.itertext()), re.I)
-                    for t in text.iter()
-                ) and not element_id.startswith("card-")
+                # Only the offending node itself may use the chemical-subscript
+                # exception.  The presence of a small subscript must not exempt a
+                # too-small base <text>; inline CSS baseline-shift is equivalent
+                # to the presentation attribute.  PDF numbers never qualify.
+                shift = (presentation(node, "baseline-shift", node) or "").lower()
+                smaller_chemical = (
+                    value < 6.0 and local(node.tag) == "tspan"
+                    and shift in {"sub", "subscript"}
+                    and not re.search(r"PDF|#|-", "".join(node.itertext()), re.I)
+                    and not element_id.startswith("card-")
+                )
                 if smaller_chemical:
                     continue
                 # Explicitly set only offending text nodes, not every descendant.
@@ -355,7 +372,7 @@ class Repair:
                 for tspan in [e for e in text.iter() if local(e.tag) == "tspan"]:
                     content = "".join(tspan.itertext())
                     styles = style_map(tspan)
-                    shift = tspan.get("baseline-shift", styles.get("baseline-shift", "")).lower()
+                    shift = (presentation(tspan, "baseline-shift", tspan) or "").lower()
                     if shift in {"sub", "subscript"} and re.search(r"PDF|#|\d+-\d+", content, re.I):
                         # Inline CSS outranks a presentation attribute, so update both.
                         set_style_property(tspan, "baseline-shift", "baseline")
@@ -394,12 +411,30 @@ class Repair:
 
 
 def svg_aspect(root: ET.Element) -> float:
-    def length(value: str | None) -> float | None:
+    def length_px(value: str | None) -> float | None:
         if not value:
             return None
-        match = re.match(r"([0-9.]+)", value)
-        return float(match.group(1)) if match else None
-    width, height = length(root.get("width")), length(root.get("height"))
+        match = re.fullmatch(
+            r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([a-zA-Z%]*)\s*",
+            value,
+        )
+        if not match:
+            return None
+        number = float(match.group(1))
+        unit = (match.group(2) or "px").lower()
+        # Root physical lengths use normal SVG/CSS units.  This is intentionally
+        # separate from font_size(): the public Matplotlib template's font `px`
+        # numeric denotes points, whereas a root 2in is 192 CSS px and 72pt is
+        # 96 CSS px.  Percentages need an external viewport and are not guessed.
+        factors = {
+            "px": 1.0, "pt": 96.0 / 72.0, "pc": 16.0, "in": 96.0,
+            "cm": 96.0 / 2.54, "mm": 96.0 / 25.4, "q": 96.0 / 101.6,
+        }
+        if unit not in factors:
+            return None
+        return number * factors[unit]
+
+    width, height = length_px(root.get("width")), length_px(root.get("height"))
     if width and height and width > 0 and height > 0:
         return height / width
     viewbox = root.get("viewBox", "").replace(",", " ").split()
@@ -516,7 +551,10 @@ def main(argv: list[str]) -> int:
         write_result(out, "success", issues, exporter=exporter)
         return 0
     except Exception as exc:
-        issues = [{"element": "input", "problem": f"处理失败：{type(exc).__name__}: {exc}", "fix": "未伪造修复；请检查输入是否符合约定模板"}]
+        # A fatal input/runtime error is not an SVG element defect.  Keep the
+        # issues schema truthful and put diagnostics only in result.json/stderr;
+        # the former synthetic element id `input` violated section 6.5.
+        issues = []
         (out / "issues.json").write_text(json.dumps(issues, ensure_ascii=False, indent=2), encoding="utf-8")
         write_result(out, "failed", issues, error=f"{type(exc).__name__}: {exc}")
         print(f"fix_figure.py: {type(exc).__name__}: {exc}", file=sys.stderr)

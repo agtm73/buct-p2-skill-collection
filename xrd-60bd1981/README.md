@@ -26,6 +26,6 @@ python -X utf8 fix_figure.py PACKAGE_DIR OUTPUT_DIR
 
 XML 处理使用 Python 标准库。PNG 检查和元数据处理使用 Pillow；参考转换器不可用时使用预装 PyMuPDF。无网络访问，无凭证，无运行时包安装。
 
-实现只改 `data.json` 或题面排版规则能证明的错误。它不根据猜测移动曲线、不重算 XRD 数据、不识别物相。失败时写出非零退出状态和真实错误，不伪造成功结果。
+实现只改 `data.json` 或题面排版规则能证明的错误。它不根据猜测移动曲线、不重算 XRD 数据、不识别物相。无法恢复的严重输入/运行错误使用非零退出状态，诊断写入 `result.json` 和标准错误，`issues.json` 保持空数组，不伪造成功或虚构 SVG 元素问题。
 
 详细规则和边界见 `SKILL.md`，实际合成验证见 `SUBMISSION.md`。

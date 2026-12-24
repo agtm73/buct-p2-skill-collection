@@ -17,7 +17,7 @@ A UTF-8/UTF-8-BOM CSV and the exact JSON request fields documented in `SKILL.md`
 - `metrics.json`: computed half-cycle capacities, retention, and CE for every valid cycle.
 - `result.json`: `status`, plotted GIDs, missing requested cycles, and warnings; on failure, `status=error` and the actual exception message.
 
-The SVG canvas uses the requested width. Only valid measured values contribute to curves and metrics. No external service or configuration-supplied “expected result” is used.
+The SVG canvas uses the requested width. Only valid measured values contribute to curves and metrics. Path simplification is disabled so every valid metric cycle retains its SVG vertex and marker. The cycle legend is below the axes to avoid curve collisions. No external service or configuration-supplied “expected result” is used.
 
 ## Install and verify
 
@@ -28,4 +28,4 @@ python -m pip install -r requirements.txt
 python -X utf8 ../work/test_skill.py   # repository checkout only; synthetic tests
 ```
 
-The test script is outside the submission package. Public Wenyuan case data were not downloaded or tested.
+The test scripts are outside the submission package. The official public case passed the independent 100-cycle numeric/SVG regression in `../work/test_public_case.py`; seven additional official-schema synthetic variants passed `../work/test_hidden_variants.py`, including 500-cycle point counts and narrow-figure label placement.

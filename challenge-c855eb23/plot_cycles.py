@@ -17,6 +17,9 @@ plt.rcParams.update({
     "svg.fonttype": "none", "axes.linewidth": 0.6,
     "mathtext.fontset": "custom", "mathtext.rm": "Arial",
     "mathtext.it": "Arial", "mathtext.bf": "Arial",
+    # Keep every measured vertex: simplification otherwise collapses collinear
+    # retention/CE paths even though their markers remain present.
+    "path.simplify": False,
 })
 
 
@@ -315,8 +318,13 @@ def run(csv_path, request_path, out):
     ax.set_ylabel("Voltage (V)")
     ax.set_title("Charge/discharge", fontsize=7)
     if handles:
-        legend = ax.legend(handles, labels, title="Cycle", fontsize=6, title_fontsize=6,
-                           loc="best", frameon=False)
+        # An in-axes "best" legend can still cross curves (especially with nine
+        # requested cycles).  A horizontal figure legend is deterministically
+        # outside every curve while retaining one editable text GID per cycle.
+        legend = fig.legend(handles, labels, title="Cycle", fontsize=6, title_fontsize=6,
+                            loc="lower center", bbox_to_anchor=(0.5, 0.005),
+                            ncol=min(len(handles), 5), frameon=False,
+                            handlelength=1.6, handletextpad=0.4, columnspacing=0.8)
         for text, cycle in zip(legend.get_texts(), label_cycles):
             text.set_gid(f"cyclabel-{cycle}")
     all_specific = [v for c in requested if c in halves for kind in ("charge", "discharge")
@@ -347,7 +355,7 @@ def run(csv_path, request_path, out):
     safe_limits(ce_ax, [p[1] for p in ce_points])
     # Reserve room for the twin-axis label.  At right=0.90 the public 8.3 cm
     # SVG put "Coulombic efficiency (%)" at x=237.13 on a 235.28 pt canvas.
-    fig.subplots_adjust(left=0.10, right=0.84, bottom=0.18, top=0.88)
+    fig.subplots_adjust(left=0.10, right=0.84, bottom=0.30, top=0.88)
     fig.savefig(out / "figure.svg")
     fig.savefig(out / "figure.png", dpi=200)
     plt.close(fig)

@@ -9,6 +9,7 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.ticker as mticker
 import numpy as np
 
 plt.rcParams.update({"font.family": "Arial", "font.size": 7,
@@ -304,6 +305,11 @@ def run(raw_path, design_path, out):
     ax.set_ylabel(design["y_label"])
     if design["scale"] == "log":
         ax.set_yscale("log")
+        # Matplotlib's default scientific log formatter renders exponents at
+        # 0.7x font size (4.9 pt here), violating the required 6-8 pt text.
+        # Plain LogFormatter keeps adaptive decade/minor labels at 7 pt.
+        ax.yaxis.set_major_formatter(mticker.LogFormatter(base=10, labelOnlyBase=True))
+        ax.yaxis.set_minor_formatter(mticker.LogFormatter(base=10, labelOnlyBase=False))
     for gi, summary in enumerate(summaries):
         ax.text(gi, 1.02, f"n = {summary['n']}", transform=ax.get_xaxis_transform(),
                 ha="center", va="bottom", fontsize=7)
