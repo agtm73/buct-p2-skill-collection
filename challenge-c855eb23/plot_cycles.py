@@ -6,17 +6,19 @@ import math
 import re
 import sys
 from pathlib import Path
+# run() keeps a local list named ``warnings`` (the JSON warnings), so the
+# module is imported under another name.
+import warnings as warning_control
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.text
 import numpy as np
 
 plt.rcParams.update({
     "font.family": "Arial", "font.size": 6,
     "svg.fonttype": "none", "axes.linewidth": 0.6,
-    "mathtext.fontset": "custom", "mathtext.rm": "Arial",
-    "mathtext.it": "Arial", "mathtext.bf": "Arial",
     # Keep every measured vertex: simplification otherwise collapses collinear
     # retention/CE paths even though their markers remain present.
     "path.simplify": False,
@@ -51,7 +53,9 @@ def infer_capacity_factor(values, mass_g):
 
 def capacity_factor(name, values=None, mass_g=None):
     text = str(name).lower().replace(" ", "").replace("·", ".")
-    if "mah" in text or "ma.h" in text:
+    # EC-Lab writes the unit with a dot: mA.h / A.h.
+    text = text.replace("a.h", "ah")
+    if "mah" in text:
         return 1.0
     if re.search(r"(?:\(|/|\[)ah(?:\)|$|\])", text):
         return 1000.0
@@ -117,7 +121,9 @@ def choose_columns(columns):
                        ("step",))
     if step is None:
         step = find_column(columns, tokens=("工步",))
-    current = find_column(columns, {"current", "currentma", "currenta", "电流"}, ("current",))
+    # "ima"/"ia" are the normalised EC-Lab headers I/mA and I/A.
+    current = find_column(columns, {"current", "currentma", "currenta", "电流", "ima", "ia"},
+                           ("current",))
     if current is None:
         current = find_column(columns, tokens=("curr",))
     if current is None:
@@ -129,6 +135,9 @@ def choose_columns(columns):
         voltage = find_column(columns, tokens=("电压",))
     if voltage is None:
         voltage = find_column(columns, tokens=("电位",))
+    if voltage is None:
+        # EC-Lab names the working-electrode potential Ewe.
+        voltage = find_column(columns, tokens=("ewe",))
     charge_cap = discharge_cap = None
     for col in columns:
         key = norm(col)
@@ -508,6 +517,22 @@ def failure_figure(out, message):
     plt.close(fig)
 
 
+def csv_delimiter(header_line):
+    """Field separator of the header line.
+
+    Comma is the contract; a header that contains no comma but a semicolon or
+    tab (EC-Lab text exports) is split by that character instead, so the
+    header keywords are seen by the column resolver.
+    """
+    if "," in header_line:
+        return ","
+    if ";" in header_line:
+        return ";"
+    if "\t" in header_line:
+        return "\t"
+    return ","
+
+
 def run(csv_path, request_path, out):
     out.mkdir(parents=True, exist_ok=True)
     req = json.loads(request_path.read_text(encoding="utf-8-sig"))
@@ -529,7 +554,9 @@ def run(csv_path, request_path, out):
     if float(req["width_cm"]) not in (8.3, 17.1):
         raise ValueError("width_cm must be 8.3 or 17.1")
     with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle)
+        delimiter = csv_delimiter(handle.readline())
+        handle.seek(0)
+        reader = csv.DictReader(handle, delimiter=delimiter)
         rows = list(reader)
         columns = reader.fieldnames or []
     if not rows:
@@ -632,9 +659,11 @@ def run(csv_path, request_path, out):
             handles.append(cycle_handle)
             labels.append(str(cycle))
             label_cycles.append(cycle)
-    # Use the custom Arial mathtext font set for a readable superscript unit;
-    # a literal U+207B is missing from the public renderer's Arial substitute.
-    ax.set_xlabel("Specific capacity (mAh g$^{-1}$)")
+    # Plain Unicode text, not MathText: MathText is split into one <tspan> per
+    # glyph whose font-family is the font Matplotlib actually resolved, which
+    # is DejaVu Sans on a machine without Arial.  Plain <text> keeps the
+    # requested family (Arial) in the SVG.
+    ax.set_xlabel("Specific capacity (mAh g⁻¹)")
     ax.set_ylabel("Voltage (V)")
     ax.set_title("Charge/discharge", fontsize=7)
     if handles:
@@ -676,7 +705,15 @@ def run(csv_path, request_path, out):
     # Reserve room for the twin-axis label.  At right=0.90 the public 8.3 cm
     # SVG put "Coulombic efficiency (%)" at x=237.13 on a 235.28 pt canvas.
     fig.subplots_adjust(left=0.10, right=0.84, bottom=0.30, top=0.88)
-    fig.savefig(out / "figure.svg")
+    # Windows Arial has no U+207B glyph, which only triggers a layout warning;
+    # the SVG keeps the literal character and the viewer substitutes a font.
+    with warning_control.catch_warnings():
+        warning_control.filterwarnings("ignore", message="Glyph .* missing from font")
+        fig.savefig(out / "figure.svg")
+    # The optional PNG preview may let Matplotlib fall back to a font that has
+    # the superscript-minus glyph; the SVG above keeps Arial for every text.
+    for text in fig.findobj(matplotlib.text.Text):
+        text.set_fontfamily(["Arial", "DejaVu Sans"])
     fig.savefig(out / "figure.png", dpi=200)
     plt.close(fig)
     write_json(out / "metrics.json", {"active_mass_g": mass_g, "cycles": records,

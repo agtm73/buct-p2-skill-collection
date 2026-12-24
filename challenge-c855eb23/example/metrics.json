@@ -1,0 +1,708 @@
+{
+  "active_mass_g": 0.00327,
+  "cycles": [
+    {
+      "cycle": 1,
+      "charge_capacity_mAh": 0.7325,
+      "discharge_capacity_mAh": 0.6409,
+      "retention_percent": 100.0,
+      "coulombic_efficiency_percent": 87.49488054607508
+    },
+    {
+      "cycle": 2,
+      "charge_capacity_mAh": 0.6349,
+      "discharge_capacity_mAh": 0.6291,
+      "retention_percent": 98.15883913246995,
+      "coulombic_efficiency_percent": 99.08647031028508
+    },
+    {
+      "cycle": 3,
+      "charge_capacity_mAh": 0.6314,
+      "discharge_capacity_mAh": 0.6268,
+      "retention_percent": 97.7999687938836,
+      "coulombic_efficiency_percent": 99.27146024707001
+    },
+    {
+      "cycle": 4,
+      "charge_capacity_mAh": 0.6296,
+      "discharge_capacity_mAh": 0.6262,
+      "retention_percent": 97.70635044468715,
+      "coulombic_efficiency_percent": 99.45997458703938
+    },
+    {
+      "cycle": 5,
+      "charge_capacity_mAh": 0.6287,
+      "discharge_capacity_mAh": 0.6261,
+      "retention_percent": 97.69074738648774,
+      "coulombic_efficiency_percent": 99.58644822649912
+    },
+    {
+      "cycle": 6,
+      "charge_capacity_mAh": 0.6258,
+      "discharge_capacity_mAh": 0.6238,
+      "retention_percent": 97.33187704790139,
+      "coulombic_efficiency_percent": 99.68040907638223
+    },
+    {
+      "cycle": 7,
+      "charge_capacity_mAh": 0.6267,
+      "discharge_capacity_mAh": 0.6249,
+      "retention_percent": 97.50351068809486,
+      "coulombic_efficiency_percent": 99.71278123504068
+    },
+    {
+      "cycle": 8,
+      "charge_capacity_mAh": 0.626,
+      "discharge_capacity_mAh": 0.6243,
+      "retention_percent": 97.40989233889842,
+      "coulombic_efficiency_percent": 99.72843450479233
+    },
+    {
+      "cycle": 9,
+      "charge_capacity_mAh": 0.6256,
+      "discharge_capacity_mAh": 0.6243,
+      "retention_percent": 97.40989233889842,
+      "coulombic_efficiency_percent": 99.79219948849104
+    },
+    {
+      "cycle": 10,
+      "charge_capacity_mAh": 0.6244,
+      "discharge_capacity_mAh": 0.6231,
+      "retention_percent": 97.22265564050554,
+      "coulombic_efficiency_percent": 99.79180012812301
+    },
+    {
+      "cycle": 11,
+      "charge_capacity_mAh": 0.6247,
+      "discharge_capacity_mAh": 0.6234,
+      "retention_percent": 97.26946481510375,
+      "coulombic_efficiency_percent": 99.79190011205378
+    },
+    {
+      "cycle": 12,
+      "charge_capacity_mAh": 0.6218,
+      "discharge_capacity_mAh": 0.6208,
+      "retention_percent": 96.86378530191917,
+      "coulombic_efficiency_percent": 99.83917658411065
+    },
+    {
+      "cycle": 13,
+      "charge_capacity_mAh": 0.6224,
+      "discharge_capacity_mAh": 0.621,
+      "retention_percent": 96.89499141831799,
+      "coulombic_efficiency_percent": 99.77506426735219
+    },
+    {
+      "cycle": 14,
+      "charge_capacity_mAh": 0.6214,
+      "discharge_capacity_mAh": 0.6203,
+      "retention_percent": 96.78577001092212,
+      "coulombic_efficiency_percent": 99.82298036691341
+    },
+    {
+      "cycle": 15,
+      "charge_capacity_mAh": 0.6207,
+      "discharge_capacity_mAh": 0.6194,
+      "retention_percent": 96.64534248712746,
+      "coulombic_efficiency_percent": 99.79055904623812
+    },
+    {
+      "cycle": 16,
+      "charge_capacity_mAh": 0.6208,
+      "discharge_capacity_mAh": 0.62,
+      "retention_percent": 96.73896083632391,
+      "coulombic_efficiency_percent": 99.87113402061856
+    },
+    {
+      "cycle": 17,
+      "charge_capacity_mAh": 0.6202,
+      "discharge_capacity_mAh": 0.6191,
+      "retention_percent": 96.59853331252924,
+      "coulombic_efficiency_percent": 99.82263785875524
+    },
+    {
+      "cycle": 18,
+      "charge_capacity_mAh": 0.62,
+      "discharge_capacity_mAh": 0.6192,
+      "retention_percent": 96.61413637072864,
+      "coulombic_efficiency_percent": 99.87096774193547
+    },
+    {
+      "cycle": 19,
+      "charge_capacity_mAh": 0.6188,
+      "discharge_capacity_mAh": 0.618,
+      "retention_percent": 96.42689967233576,
+      "coulombic_efficiency_percent": 99.87071751777633
+    },
+    {
+      "cycle": 20,
+      "charge_capacity_mAh": 0.6196,
+      "discharge_capacity_mAh": 0.6186,
+      "retention_percent": 96.52051802153223,
+      "coulombic_efficiency_percent": 99.83860555196901
+    },
+    {
+      "cycle": 21,
+      "charge_capacity_mAh": 0.6172,
+      "discharge_capacity_mAh": 0.6164,
+      "retention_percent": 96.17725074114524,
+      "coulombic_efficiency_percent": 99.87038237200258
+    },
+    {
+      "cycle": 22,
+      "charge_capacity_mAh": 0.6175,
+      "discharge_capacity_mAh": 0.6168,
+      "retention_percent": 96.23966297394288,
+      "coulombic_efficiency_percent": 99.88663967611335
+    },
+    {
+      "cycle": 23,
+      "charge_capacity_mAh": 0.6158,
+      "discharge_capacity_mAh": 0.6148,
+      "retention_percent": 95.92760180995475,
+      "coulombic_efficiency_percent": 99.83760961351088
+    },
+    {
+      "cycle": 24,
+      "charge_capacity_mAh": 0.6159,
+      "discharge_capacity_mAh": 0.6146,
+      "retention_percent": 95.89639569355593,
+      "coulombic_efficiency_percent": 99.78892677382692
+    },
+    {
+      "cycle": 25,
+      "charge_capacity_mAh": 0.6158,
+      "discharge_capacity_mAh": 0.615,
+      "retention_percent": 95.95880792635356,
+      "coulombic_efficiency_percent": 99.8700876908087
+    },
+    {
+      "cycle": 26,
+      "charge_capacity_mAh": 0.6143,
+      "discharge_capacity_mAh": 0.6136,
+      "retention_percent": 95.74036511156187,
+      "coulombic_efficiency_percent": 99.88604916164742
+    },
+    {
+      "cycle": 27,
+      "charge_capacity_mAh": 0.6153,
+      "discharge_capacity_mAh": 0.6145,
+      "retention_percent": 95.88079263535653,
+      "coulombic_efficiency_percent": 99.86998212254186
+    },
+    {
+      "cycle": 28,
+      "charge_capacity_mAh": 0.6143,
+      "discharge_capacity_mAh": 0.6135,
+      "retention_percent": 95.72476205336245,
+      "coulombic_efficiency_percent": 99.86977047045418
+    },
+    {
+      "cycle": 29,
+      "charge_capacity_mAh": 0.6122,
+      "discharge_capacity_mAh": 0.6114,
+      "retention_percent": 95.39709783117492,
+      "coulombic_efficiency_percent": 99.86932375040838
+    },
+    {
+      "cycle": 30,
+      "charge_capacity_mAh": 0.6138,
+      "discharge_capacity_mAh": 0.6126,
+      "retention_percent": 95.5843345295678,
+      "coulombic_efficiency_percent": 99.80449657869013
+    },
+    {
+      "cycle": 31,
+      "charge_capacity_mAh": 0.6127,
+      "discharge_capacity_mAh": 0.6118,
+      "retention_percent": 95.45951006397253,
+      "coulombic_efficiency_percent": 99.8531091888363
+    },
+    {
+      "cycle": 32,
+      "charge_capacity_mAh": 0.6126,
+      "discharge_capacity_mAh": 0.6116,
+      "retention_percent": 95.42830394757372,
+      "coulombic_efficiency_percent": 99.83676134508652
+    },
+    {
+      "cycle": 33,
+      "charge_capacity_mAh": 0.6112,
+      "discharge_capacity_mAh": 0.6103,
+      "retention_percent": 95.22546419098141,
+      "coulombic_efficiency_percent": 99.85274869109948
+    },
+    {
+      "cycle": 34,
+      "charge_capacity_mAh": 0.6098,
+      "discharge_capacity_mAh": 0.609,
+      "retention_percent": 95.02262443438913,
+      "coulombic_efficiency_percent": 99.8688094457199
+    },
+    {
+      "cycle": 35,
+      "charge_capacity_mAh": 0.6099,
+      "discharge_capacity_mAh": 0.6091,
+      "retention_percent": 95.03822749258853,
+      "coulombic_efficiency_percent": 99.86883095589441
+    },
+    {
+      "cycle": 36,
+      "charge_capacity_mAh": 0.6089,
+      "discharge_capacity_mAh": 0.6082,
+      "retention_percent": 94.89779996879388,
+      "coulombic_efficiency_percent": 99.88503859418623
+    },
+    {
+      "cycle": 37,
+      "charge_capacity_mAh": 0.6096,
+      "discharge_capacity_mAh": 0.6086,
+      "retention_percent": 94.9602122015915,
+      "coulombic_efficiency_percent": 99.83595800524934
+    },
+    {
+      "cycle": 38,
+      "charge_capacity_mAh": 0.6088,
+      "discharge_capacity_mAh": 0.6081,
+      "retention_percent": 94.88219691059446,
+      "coulombic_efficiency_percent": 99.88501971090669
+    },
+    {
+      "cycle": 39,
+      "charge_capacity_mAh": 0.6098,
+      "discharge_capacity_mAh": 0.6086,
+      "retention_percent": 94.9602122015915,
+      "coulombic_efficiency_percent": 99.80321416857986
+    },
+    {
+      "cycle": 40,
+      "charge_capacity_mAh": 0.608,
+      "discharge_capacity_mAh": 0.6072,
+      "retention_percent": 94.7417693867998,
+      "coulombic_efficiency_percent": 99.86842105263158
+    },
+    {
+      "cycle": 41,
+      "charge_capacity_mAh": 0.6068,
+      "discharge_capacity_mAh": 0.6057,
+      "retention_percent": 94.5077235138087,
+      "coulombic_efficiency_percent": 99.81872116018458
+    },
+    {
+      "cycle": 42,
+      "charge_capacity_mAh": 0.6075,
+      "discharge_capacity_mAh": 0.6064,
+      "retention_percent": 94.61694492120456,
+      "coulombic_efficiency_percent": 99.81893004115227
+    },
+    {
+      "cycle": 43,
+      "charge_capacity_mAh": 0.6059,
+      "discharge_capacity_mAh": 0.6052,
+      "retention_percent": 94.42970822281166,
+      "coulombic_efficiency_percent": 99.88446938438686
+    },
+    {
+      "cycle": 44,
+      "charge_capacity_mAh": 0.6036,
+      "discharge_capacity_mAh": 0.6027,
+      "retention_percent": 94.03963176782649,
+      "coulombic_efficiency_percent": 99.85089463220676
+    },
+    {
+      "cycle": 45,
+      "charge_capacity_mAh": 0.6032,
+      "discharge_capacity_mAh": 0.6024,
+      "retention_percent": 93.99282259322827,
+      "coulombic_efficiency_percent": 99.86737400530505
+    },
+    {
+      "cycle": 46,
+      "charge_capacity_mAh": 0.6049,
+      "discharge_capacity_mAh": 0.6043,
+      "retention_percent": 94.289280699017,
+      "coulombic_efficiency_percent": 99.90081005124813
+    },
+    {
+      "cycle": 47,
+      "charge_capacity_mAh": 0.6018,
+      "discharge_capacity_mAh": 0.6008,
+      "retention_percent": 93.74317366203775,
+      "coulombic_efficiency_percent": 99.83383183781987
+    },
+    {
+      "cycle": 48,
+      "charge_capacity_mAh": 0.6031,
+      "discharge_capacity_mAh": 0.6025,
+      "retention_percent": 94.00842565142767,
+      "coulombic_efficiency_percent": 99.90051401094347
+    },
+    {
+      "cycle": 49,
+      "charge_capacity_mAh": 0.6027,
+      "discharge_capacity_mAh": 0.6017,
+      "retention_percent": 93.88360118583242,
+      "coulombic_efficiency_percent": 99.8340799734528
+    },
+    {
+      "cycle": 50,
+      "charge_capacity_mAh": 0.6019,
+      "discharge_capacity_mAh": 0.601,
+      "retention_percent": 93.77437977843655,
+      "coulombic_efficiency_percent": 99.85047350058149
+    },
+    {
+      "cycle": 51,
+      "charge_capacity_mAh": 0.601,
+      "discharge_capacity_mAh": 0.6,
+      "retention_percent": 93.6183491964425,
+      "coulombic_efficiency_percent": 99.83361064891847
+    },
+    {
+      "cycle": 52,
+      "charge_capacity_mAh": 0.6008,
+      "discharge_capacity_mAh": 0.5999,
+      "retention_percent": 93.60274613824309,
+      "coulombic_efficiency_percent": 99.85019973368841
+    },
+    {
+      "cycle": 53,
+      "charge_capacity_mAh": 0.5999,
+      "discharge_capacity_mAh": 0.5989,
+      "retention_percent": 93.44671555624902,
+      "coulombic_efficiency_percent": 99.83330555092516
+    },
+    {
+      "cycle": 54,
+      "charge_capacity_mAh": 0.5983,
+      "discharge_capacity_mAh": 0.5973,
+      "retention_percent": 93.19706662505851,
+      "coulombic_efficiency_percent": 99.83285976934648
+    },
+    {
+      "cycle": 55,
+      "charge_capacity_mAh": 0.5999,
+      "discharge_capacity_mAh": 0.599,
+      "retention_percent": 93.46231861444842,
+      "coulombic_efficiency_percent": 99.84997499583264
+    },
+    {
+      "cycle": 56,
+      "charge_capacity_mAh": 0.5967,
+      "discharge_capacity_mAh": 0.596,
+      "retention_percent": 92.99422686846621,
+      "coulombic_efficiency_percent": 99.88268811798223
+    },
+    {
+      "cycle": 57,
+      "charge_capacity_mAh": 0.5978,
+      "discharge_capacity_mAh": 0.5972,
+      "retention_percent": 93.1814635668591,
+      "coulombic_efficiency_percent": 99.89963198394112
+    },
+    {
+      "cycle": 58,
+      "charge_capacity_mAh": 0.5972,
+      "discharge_capacity_mAh": 0.5963,
+      "retention_percent": 93.04103604306444,
+      "coulombic_efficiency_percent": 99.84929671801743
+    },
+    {
+      "cycle": 59,
+      "charge_capacity_mAh": 0.595,
+      "discharge_capacity_mAh": 0.5943,
+      "retention_percent": 92.7289748790763,
+      "coulombic_efficiency_percent": 99.88235294117649
+    },
+    {
+      "cycle": 60,
+      "charge_capacity_mAh": 0.5984,
+      "discharge_capacity_mAh": 0.5974,
+      "retention_percent": 93.21266968325791,
+      "coulombic_efficiency_percent": 99.83288770053476
+    },
+    {
+      "cycle": 61,
+      "charge_capacity_mAh": 0.5947,
+      "discharge_capacity_mAh": 0.5939,
+      "retention_percent": 92.66656264627866,
+      "coulombic_efficiency_percent": 99.86547839246678
+    },
+    {
+      "cycle": 62,
+      "charge_capacity_mAh": 0.5941,
+      "discharge_capacity_mAh": 0.5932,
+      "retention_percent": 92.55734123888281,
+      "coulombic_efficiency_percent": 99.84851035179263
+    },
+    {
+      "cycle": 63,
+      "charge_capacity_mAh": 0.5939,
+      "discharge_capacity_mAh": 0.5931,
+      "retention_percent": 92.5417381806834,
+      "coulombic_efficiency_percent": 99.8652971880788
+    },
+    {
+      "cycle": 64,
+      "charge_capacity_mAh": 0.5947,
+      "discharge_capacity_mAh": 0.5938,
+      "retention_percent": 92.65095958807926,
+      "coulombic_efficiency_percent": 99.84866319152515
+    },
+    {
+      "cycle": 65,
+      "charge_capacity_mAh": 0.594,
+      "discharge_capacity_mAh": 0.5931,
+      "retention_percent": 92.5417381806834,
+      "coulombic_efficiency_percent": 99.84848484848484
+    },
+    {
+      "cycle": 66,
+      "charge_capacity_mAh": 0.5932,
+      "discharge_capacity_mAh": 0.592,
+      "retention_percent": 92.37010454048992,
+      "coulombic_efficiency_percent": 99.79770734996629
+    },
+    {
+      "cycle": 67,
+      "charge_capacity_mAh": 0.5906,
+      "discharge_capacity_mAh": 0.5898,
+      "retention_percent": 92.02683726010297,
+      "coulombic_efficiency_percent": 99.86454453098543
+    },
+    {
+      "cycle": 68,
+      "charge_capacity_mAh": 0.5908,
+      "discharge_capacity_mAh": 0.59,
+      "retention_percent": 92.05804337650179,
+      "coulombic_efficiency_percent": 99.8645903859174
+    },
+    {
+      "cycle": 69,
+      "charge_capacity_mAh": 0.5911,
+      "discharge_capacity_mAh": 0.5905,
+      "retention_percent": 92.13605866749883,
+      "coulombic_efficiency_percent": 99.89849433260025
+    },
+    {
+      "cycle": 70,
+      "charge_capacity_mAh": 0.5908,
+      "discharge_capacity_mAh": 0.5901,
+      "retention_percent": 92.07364643470119,
+      "coulombic_efficiency_percent": 99.88151658767772
+    },
+    {
+      "cycle": 71,
+      "charge_capacity_mAh": 0.5898,
+      "discharge_capacity_mAh": 0.5888,
+      "retention_percent": 91.87080667810889,
+      "coulombic_efficiency_percent": 99.8304510003391
+    },
+    {
+      "cycle": 72,
+      "charge_capacity_mAh": 0.5886,
+      "discharge_capacity_mAh": 0.5876,
+      "retention_percent": 91.68356997971601,
+      "coulombic_efficiency_percent": 99.83010533469249
+    },
+    {
+      "cycle": 73,
+      "charge_capacity_mAh": 0.5877,
+      "discharge_capacity_mAh": 0.5867,
+      "retention_percent": 91.54314245592136,
+      "coulombic_efficiency_percent": 99.82984515909477
+    },
+    {
+      "cycle": 74,
+      "charge_capacity_mAh": 0.5879,
+      "discharge_capacity_mAh": 0.5871,
+      "retention_percent": 91.60555468871898,
+      "coulombic_efficiency_percent": 99.8639224357884
+    },
+    {
+      "cycle": 75,
+      "charge_capacity_mAh": 0.5875,
+      "discharge_capacity_mAh": 0.5863,
+      "retention_percent": 91.48073022312373,
+      "coulombic_efficiency_percent": 99.79574468085106
+    },
+    {
+      "cycle": 76,
+      "charge_capacity_mAh": 0.5868,
+      "discharge_capacity_mAh": 0.586,
+      "retention_percent": 91.4339210485255,
+      "coulombic_efficiency_percent": 99.86366734832991
+    },
+    {
+      "cycle": 77,
+      "charge_capacity_mAh": 0.5872,
+      "discharge_capacity_mAh": 0.5864,
+      "retention_percent": 91.49633328132313,
+      "coulombic_efficiency_percent": 99.86376021798364
+    },
+    {
+      "cycle": 78,
+      "charge_capacity_mAh": 0.5853,
+      "discharge_capacity_mAh": 0.5843,
+      "retention_percent": 91.1686690591356,
+      "coulombic_efficiency_percent": 99.82914744575432
+    },
+    {
+      "cycle": 79,
+      "charge_capacity_mAh": 0.5868,
+      "discharge_capacity_mAh": 0.5861,
+      "retention_percent": 91.44952410672491,
+      "coulombic_efficiency_percent": 99.88070892978867
+    },
+    {
+      "cycle": 80,
+      "charge_capacity_mAh": 0.5859,
+      "discharge_capacity_mAh": 0.5854,
+      "retention_percent": 91.34030269932907,
+      "coulombic_efficiency_percent": 99.9146612049838
+    },
+    {
+      "cycle": 81,
+      "charge_capacity_mAh": 0.5833,
+      "discharge_capacity_mAh": 0.5825,
+      "retention_percent": 90.88781401154625,
+      "coulombic_efficiency_percent": 99.8628493056746
+    },
+    {
+      "cycle": 82,
+      "charge_capacity_mAh": 0.5838,
+      "discharge_capacity_mAh": 0.583,
+      "retention_percent": 90.96582930254328,
+      "coulombic_efficiency_percent": 99.86296676944158
+    },
+    {
+      "cycle": 83,
+      "charge_capacity_mAh": 0.5834,
+      "discharge_capacity_mAh": 0.5825,
+      "retention_percent": 90.88781401154625,
+      "coulombic_efficiency_percent": 99.8457319163524
+    },
+    {
+      "cycle": 84,
+      "charge_capacity_mAh": 0.5828,
+      "discharge_capacity_mAh": 0.5817,
+      "retention_percent": 90.762989545951,
+      "coulombic_efficiency_percent": 99.81125600549073
+    },
+    {
+      "cycle": 85,
+      "charge_capacity_mAh": 0.5818,
+      "discharge_capacity_mAh": 0.5808,
+      "retention_percent": 90.62256202215633,
+      "coulombic_efficiency_percent": 99.82811962873839
+    },
+    {
+      "cycle": 86,
+      "charge_capacity_mAh": 0.5814,
+      "discharge_capacity_mAh": 0.5805,
+      "retention_percent": 90.57575284755812,
+      "coulombic_efficiency_percent": 99.84520123839009
+    },
+    {
+      "cycle": 87,
+      "charge_capacity_mAh": 0.5811,
+      "discharge_capacity_mAh": 0.5803,
+      "retention_percent": 90.5445467311593,
+      "coulombic_efficiency_percent": 99.86233006367236
+    },
+    {
+      "cycle": 88,
+      "charge_capacity_mAh": 0.5803,
+      "discharge_capacity_mAh": 0.5795,
+      "retention_percent": 90.41972226556405,
+      "coulombic_efficiency_percent": 99.86214027227297
+    },
+    {
+      "cycle": 89,
+      "charge_capacity_mAh": 0.5797,
+      "discharge_capacity_mAh": 0.5788,
+      "retention_percent": 90.3105008581682,
+      "coulombic_efficiency_percent": 99.84474728307745
+    },
+    {
+      "cycle": 90,
+      "charge_capacity_mAh": 0.5789,
+      "discharge_capacity_mAh": 0.578,
+      "retention_percent": 90.18567639257293,
+      "coulombic_efficiency_percent": 99.84453273449645
+    },
+    {
+      "cycle": 91,
+      "charge_capacity_mAh": 0.5788,
+      "discharge_capacity_mAh": 0.5779,
+      "retention_percent": 90.17007333437353,
+      "coulombic_efficiency_percent": 99.84450587422253
+    },
+    {
+      "cycle": 92,
+      "charge_capacity_mAh": 0.5786,
+      "discharge_capacity_mAh": 0.5775,
+      "retention_percent": 90.1076611015759,
+      "coulombic_efficiency_percent": 99.80988593155894
+    },
+    {
+      "cycle": 93,
+      "charge_capacity_mAh": 0.5782,
+      "discharge_capacity_mAh": 0.5772,
+      "retention_percent": 90.06085192697769,
+      "coulombic_efficiency_percent": 99.82704946385334
+    },
+    {
+      "cycle": 94,
+      "charge_capacity_mAh": 0.5761,
+      "discharge_capacity_mAh": 0.5752,
+      "retention_percent": 89.74879076298954,
+      "coulombic_efficiency_percent": 99.84377712202745
+    },
+    {
+      "cycle": 95,
+      "charge_capacity_mAh": 0.5756,
+      "discharge_capacity_mAh": 0.5748,
+      "retention_percent": 89.6863785301919,
+      "coulombic_efficiency_percent": 99.86101459346769
+    },
+    {
+      "cycle": 96,
+      "charge_capacity_mAh": 0.5753,
+      "discharge_capacity_mAh": 0.5742,
+      "retention_percent": 89.59276018099547,
+      "coulombic_efficiency_percent": 99.80879541108986
+    },
+    {
+      "cycle": 97,
+      "charge_capacity_mAh": 0.5741,
+      "discharge_capacity_mAh": 0.5734,
+      "retention_percent": 89.46793571540022,
+      "coulombic_efficiency_percent": 99.87807002264414
+    },
+    {
+      "cycle": 98,
+      "charge_capacity_mAh": 0.5747,
+      "discharge_capacity_mAh": 0.5736,
+      "retention_percent": 89.49914183179902,
+      "coulombic_efficiency_percent": 99.80859578910736
+    },
+    {
+      "cycle": 99,
+      "charge_capacity_mAh": 0.5742,
+      "discharge_capacity_mAh": 0.573,
+      "retention_percent": 89.40552348260258,
+      "coulombic_efficiency_percent": 99.79101358411702
+    },
+    {
+      "cycle": 100,
+      "charge_capacity_mAh": 0.5751,
+      "discharge_capacity_mAh": 0.574,
+      "retention_percent": 89.56155406459665,
+      "coulombic_efficiency_percent": 99.80872891671014
+    }
+  ],
+  "retention_base_cycle": 1,
+  "retention_of": "discharge",
+  "coulombic_efficiency": "discharge/charge"
+}

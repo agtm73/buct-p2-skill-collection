@@ -43,6 +43,11 @@ def numeric(value: Any) -> float | None:
         return None
 
 
+LABEL_KEYS = ("label", "title", "axis_label", "name", "text")
+SCALE_WORDS = {"linear", "log", "logarithmic", "log10", "relative", "height", "category", "categorical",
+               "date", "time", "datetime", "symlog", "sqrt", "inverse"}
+
+
 def axis_raw(meta: dict, axis: str) -> dict:
     # Accept both top-level x_axis/y_axis records and an axes:{x:..., y:...} container.
     # Explicit top-level records take precedence when both are present.
@@ -52,16 +57,44 @@ def axis_raw(meta: dict, axis: str) -> dict:
         nested = first(axes, (axis, f"{axis}_axis", f"{axis}axis"), {})
         if isinstance(nested, dict):
             raw = dict(nested)
+    elif isinstance(axes, list):
+        # axes:[{axis: "x", label: ...}, {axis: "y", ...}] list form.
+        for item in axes:
+            if not isinstance(item, dict):
+                continue
+            identity = str(first(item, ("axis", "id", "key", "dim"), "")).lower()
+            if not identity and str(item.get("name", "")).lower() in (axis, f"{axis}_axis", f"{axis}axis"):
+                identity = axis
+            if identity not in (axis, f"{axis}_axis", f"{axis}axis"):
+                continue
+            nested = {k: v for k, v in item.items() if k not in ("axis", "id", "key", "dim")}
+            if str(nested.get("name", "")).lower() in (axis, f"{axis}_axis", f"{axis}axis"):
+                nested.pop("name")  # "name" named the axis, not its label
+            raw = {**nested, **raw}
     candidates = first(meta, (f"{axis}_axis", f"{axis}axis", f"axis_{axis}"), {})
     if isinstance(candidates, dict):
         raw = {**raw, **dict(candidates)}
+    elif isinstance(candidates, str) and candidates.strip():
+        # A bare string axis record is a label ("x_axis": "Time (s)") unless it names a scale.
+        if candidates.strip().lower() in SCALE_WORDS:
+            raw.setdefault("scale", candidates.strip())
+        elif first(raw, LABEL_KEYS) is None:
+            raw["label"] = candidates
     # Some schemas use x/y as axis objects; numeric x/y values are not axis objects.
     short = meta.get(axis)
     if isinstance(short, dict):
         raw = {**short, **raw}
-    for key in (f"{axis}_label", f"{axis}_name", f"{axis}_title"):
-        if key in meta and first(raw, ("label", "name", "title")) is None:
+    for key in (f"{axis}_label", f"{axis}_name", f"{axis}_title", f"{axis}label", f"{axis}_axis_label",
+                f"{axis}_axis_name", f"{axis}_axis_title", f"axis_{axis}_label", f"{axis}_label_text"):
+        if key in meta and first(raw, LABEL_KEYS) is None:
             raw["label"] = meta[key]
+    # {"labels": {"x": ..., "y": ...}} / {"axis_labels": {...}} containers.
+    for container in ("axis_labels", "axis_names", "labels", "label_map"):
+        mapping = meta.get(container)
+        if isinstance(mapping, dict) and first(raw, LABEL_KEYS) is None:
+            value = first(mapping, (axis, f"{axis}_axis", f"{axis}axis", f"{axis}_label"))
+            if value is not None:
+                raw["label"] = value
     for key in (f"{axis}_scale", f"{axis}_type"):
         if key in meta and first(raw, ("scale", "type", "axis_type")) is None:
             raw["scale"] = meta[key]
@@ -214,6 +247,7 @@ def detect_bounds(rgb: np.ndarray) -> tuple[tuple[float, float, float, float], d
         top = 0.0
     else:
         top, bottom = height * 0.08, height * 0.88
+    single_h = len(hc) == 1
     if len(vc) >= 2:
         left, right = vc[0], vc[-1]
     elif len(vc) == 1:
@@ -222,16 +256,19 @@ def detect_bounds(rgb: np.ndarray) -> tuple[tuple[float, float, float, float], d
     else:
         left, right = width * 0.1, width * 0.95
     # With only left/bottom spines, their actual runs provide the missing edges.
-    if h_segments and len(hc) == 1:
+    # Outward tick marks extend those runs beyond the corner, so the detected
+    # spine row/column (not the run end) stays the authoritative edge.
+    if h_segments and single_h:
         y = min(h_segments, key=lambda p: abs(p - bottom))
         start, end, _ = h_segments[y]
         if len(vc) < 2:
-            left, right = float(start), float(end)
-    if v_segments and len(vc) == 1:
+            left = float(left) if vc else float(start)
+            right = float(end)
+    if v_segments and len(vc) == 1 and (single_h or not hc):
         x = min(v_segments, key=lambda p: abs(p - left))
         start, end, _ = v_segments[x]
-        if len(hc) < 2:
-            top, bottom = float(start), float(end)
+        top = float(start)
+        bottom = float(bottom) if hc else float(end)
     left = float(np.clip(left, 0, width - 2))
     right = float(np.clip(right, left + 2, width - 1))
     top = float(np.clip(top, 0, height - 2))
@@ -251,6 +288,7 @@ class Axis:
     pixel_bounds: tuple[float, float]
     method: str = ""
     coefficients: tuple[float, float] = (1.0, 0.0)  # transformed value = a * pixel + b
+    label_source: str = "metadata"
 
     def calibrate(self) -> None:
         pairs = [(t["pixel"], t["value"]) for t in self.ticks if "pixel" in t]
@@ -287,6 +325,12 @@ class Axis:
         return (transformed - b) / a
 
 
+MATPLOTLIB_TAB10 = [(31, 119, 180), (255, 127, 14), (44, 160, 44), (214, 39, 40), (148, 103, 189),
+                    (140, 86, 75), (227, 119, 194), (127, 127, 127), (188, 189, 34), (23, 190, 207)]
+MATPLOTLIB_TAB10_NAMES = {"tab:" + name: rgb for name, rgb in zip(
+    ("blue", "orange", "green", "red", "purple", "brown", "pink", "gray", "olive", "cyan"), MATPLOTLIB_TAB10)}
+
+
 def parse_color(value: Any) -> tuple[tuple[int, int, int], str]:
     if isinstance(value, (list, tuple)) and len(value) >= 3:
         channels = list(value[:3])
@@ -305,6 +349,14 @@ def parse_color(value: Any) -> tuple[tuple[int, int, int], str]:
             rgb = rgb[:3]
         return tuple(rgb), "#%02x%02x%02x" % rgb
     except ValueError:
+        # Matplotlib style names ("tab:blue", "C0".."C9") are not CSS colours.
+        key = text.lower()
+        if re.fullmatch(r"c[0-9]", key):
+            rgb = MATPLOTLIB_TAB10[int(key[1])]
+            return rgb, "#%02x%02x%02x" % rgb
+        if key in MATPLOTLIB_TAB10_NAMES:
+            rgb = MATPLOTLIB_TAB10_NAMES[key]
+            return rgb, "#%02x%02x%02x" % rgb
         match = re.search(r"(\d+)\s*,\s*(\d+)\s*,\s*(\d+)", text)
         if match:
             rgb = tuple(int(np.clip(int(v), 0, 255)) for v in match.groups())
@@ -313,7 +365,7 @@ def parse_color(value: Any) -> tuple[tuple[int, int, int], str]:
 
 
 def series_records(meta: dict) -> list[dict]:
-    raw = first(meta, ("series", "curves", "datasets", "traces", "plots"), [])
+    raw = first(meta, ("series", "curves", "datasets", "traces", "plots", "lines", "data_series"), [])
     if isinstance(raw, dict):
         converted = []
         for name, value in raw.items():
@@ -635,6 +687,8 @@ def make_svg(path: Path, image_size: tuple[int, int], bounds: tuple[float, float
                       f'<text x="{x:.2f}" y="{bottom+20:.2f}" text-anchor="middle" stroke="none">{esc(fmt(value))}</text>'])
     lines.append('</g><g id="y-ticks">')
     for value in yticks:
+        if yaxis.scale == "log" and value <= 0:
+            continue  # non-positive ticks cannot be placed on a log axis
         y = sy(value)
         if not top - 0.1 <= y <= bottom + 0.1:
             continue
@@ -648,6 +702,8 @@ def make_svg(path: Path, image_size: tuple[int, int], bounds: tuple[float, float
         element_id = safe_id(info["name"], index)
         color = info["color"]
         kind = info["kind"]
+        # Line width follows the thickness measured in the raster (SVG units are image pixels).
+        stroke_width = float(np.clip(numeric(info.get("stroke_width")) or 2.0, 1.0, 8.0))
         lines.append(f'<g id="{esc(element_id)}" data-series="{esc(info["name"])}" data-estimate="raster-digitization" stroke="{color}">')
         if any(word in kind for word in ("bar", "stick", "stem", "vline", "column")):
             for j, point in enumerate(points, 1):
@@ -674,13 +730,14 @@ def make_svg(path: Path, image_size: tuple[int, int], bounds: tuple[float, float
             segments.append(current)
             for j, segment in enumerate(segments, 1):
                 d = " ".join(("M" if k == 0 else "L") + f"{sx(p['x']):.3f},{sy(p['y']):.3f}" for k, p in enumerate(segment))
-                lines.append(f'<path id="{esc(element_id)}-path-{j}" d="{d}" fill="none" stroke="{color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>')
+                lines.append(f'<path id="{esc(element_id)}-path-{j}" d="{d}" fill="none" stroke="{color}" stroke-width="{stroke_width:.2f}" stroke-linejoin="round" stroke-linecap="round"/>')
         lines.append('</g>')
     lines.append('</g><g id="legend" font-size="13">')
     legend_x, legend_y = right - 145, top + 18
     for index, info in enumerate(series):
         y = legend_y + index * 20
-        lines.append(f'<line x1="{legend_x:.2f}" y1="{y-4:.2f}" x2="{legend_x+25:.2f}" y2="{y-4:.2f}" stroke="{info["color"]}" stroke-width="2"/>')
+        handle_width = float(np.clip(numeric(info.get("stroke_width")) or 2.0, 1.0, 8.0))
+        lines.append(f'<line x1="{legend_x:.2f}" y1="{y-4:.2f}" x2="{legend_x+25:.2f}" y2="{y-4:.2f}" stroke="{info["color"]}" stroke-width="{handle_width:.2f}"/>')
         lines.append(f'<text x="{legend_x+32:.2f}" y="{y:.2f}" fill="#222">{esc(info["name"])}</text>')
     lines.extend(['</g>', '</g>', '</svg>'])
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -698,15 +755,30 @@ def prepare_axes(meta: dict, bounds: tuple[float, float, float, float]) -> tuple
             scale = "log"
         else:
             scale = "linear"
-        label = str(first(raw, ("label", "title", "axis_label", "name"), name))
+        label = axis_label(raw)
         ticks = tick_records(raw)
         limits = axis_range(raw, ticks)
         if scale == "relative" and limits is None:
             limits = (0.0, 1.0)
         axis = Axis(name, label, scale, ticks, limits, pixels)
         axis.calibrate()
+        axis.label_source = "metadata" if label else "missing_in_metadata"
         axes.append(axis)
     return axes[0], axes[1]
+
+
+def axis_label(raw: dict) -> str:
+    """Axis name exactly as supplied (stripped); '' when metadata provides none.
+
+    Unwrap {"text": ...} / single-item list forms.  No placeholder is invented:
+    make_svg still emits an empty editable <text> element for a missing name.
+    """
+    value = first(raw, LABEL_KEYS, "")
+    if isinstance(value, dict):
+        value = first(value, ("text", "label", "title", "name", "value"), "")
+    elif isinstance(value, (list, tuple)):
+        value = value[0] if value else ""
+    return str(value).strip()
 
 
 def write_csv(path: Path, series: list[dict], extracted: list[list[dict]]) -> int:
@@ -824,6 +896,7 @@ def main(argv: list[str]) -> int:
                 points, diag = extract_bars(mask, left, top, xaxis, yaxis, info["baseline"])
             else:
                 points, diag = extract_line(mask, distances, left, top, xaxis, yaxis)
+                info["stroke_width"] = diag.get("median_line_thickness_px")
             diag.update({"name": info["name"], "color": info["color"], "type": info["kind"],
                          "matched_pixels": int(mask.sum()), "estimate_not_original_data": True})
             extracted.append(points)
@@ -842,9 +915,9 @@ def main(argv: list[str]) -> int:
             "plot_bounds_pixels": {"left": left, "top": top, "right": right, "bottom": bottom},
             "bounds_evidence": bound_evidence,
             "calibration": {
-                "x": {"label": xaxis.label, "scale": xaxis.scale, "method": xaxis.method,
+                "x": {"label": xaxis.label, "label_source": xaxis.label_source, "scale": xaxis.scale, "method": xaxis.method,
                       "range_at_plot_bounds": [float(xaxis.value(left)), float(xaxis.value(right))]},
-                "y": {"label": yaxis.label, "scale": yaxis.scale, "method": yaxis.method,
+                "y": {"label": yaxis.label, "label_source": yaxis.label_source, "scale": yaxis.scale, "method": yaxis.method,
                       "range_at_plot_bounds": [float(yaxis.value(bottom)), float(yaxis.value(top))]}
             },
             "sampling": "line: one median center per matched pixel column, short gaps only interpolated; bars: median top per contiguous vertical-run group",

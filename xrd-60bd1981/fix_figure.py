@@ -27,6 +27,15 @@ FORMULA = re.compile(
     r"^(?:[A-Z][a-z]?(?:\d+(?:\.\d+)?)?)+"
     r"(?:[·](?:[A-Z][a-z]?(?:\d+(?:\.\d+)?)?)+)*$"
 )
+# Real element symbols (plus D for deuterium).  A token made of them followed by
+# digits is a formula; sample codes such as "A-2" or "Vac2" are not.
+ELEMENTS = frozenset(
+    "H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr "
+    "Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu "
+    "Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr "
+    "Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og D".split()
+)
+FORMULA_TOKEN = re.compile(r"[A-Za-z0-9.·]+")
 NUMBER = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
 
 
@@ -59,11 +68,25 @@ def replace_group_text(group: ET.Element, value: str) -> None:
     first.text = value
 
 
+def is_formula_token(token: str) -> bool:
+    return (
+        bool(FORMULA.fullmatch(token))
+        and any(c.isdigit() for c in token)
+        and all(symbol in ELEMENTS for symbol in re.findall(r"[A-Z][a-z]?", token))
+    )
+
+
 def format_formula(value: str) -> str:
     value = value.strip()
-    if FORMULA.fullmatch(value) and any(c.isdigit() for c in value):
+    if is_formula_token(value):
         return value.translate(SUB)
-    return value
+    # Sample names often mix a formula with other words ("TiO2-rGO",
+    # "α-Fe2O3 NPs").  Only whole alphanumeric tokens that are real formulas
+    # are subscripted; codes such as "Sample A-2" are left untouched.
+    return FORMULA_TOKEN.sub(
+        lambda match: match.group(0).translate(SUB) if is_formula_token(match.group(0)) else match.group(0),
+        value,
+    )
 
 
 def format_card(value: str) -> str:
@@ -109,9 +132,24 @@ def group_presentation(group: ET.Element, prop: str) -> str | None:
     return group.get(prop)
 
 
-def effective(element: ET.Element, group: ET.Element, prop: str) -> str | None:
+def effective(element: ET.Element, group: ET.Element, prop: str, parents: dict | None = None) -> str | None:
     own = presentation(element, prop, group)
-    return own if own is not None else group_presentation(group, prop)
+    if own is not None:
+        return own
+    if parents is None:
+        return group_presentation(group, prop)
+    # CSS inheritance: the nearest ancestor with an inline style or a
+    # presentation attribute wins, even when it is above the element's own
+    # identified <g> (xtick_1, matplotlib.axis_1, axes_1, ...).
+    node = parents.get(element)
+    while node is not None:
+        value = style_map(node).get(prop)
+        if value is not None:
+            return value
+        if prop in node.attrib:
+            return node.get(prop)
+        node = parents.get(node)
+    return None
 
 
 def set_style_property(element: ET.Element, prop: str, value: str) -> None:
@@ -186,10 +224,37 @@ def recolor(group: ET.Element, color: str) -> bool:
     return changed
 
 
-def font_size(group: ET.Element, text: ET.Element) -> tuple[float, str] | None:
-    value = effective(text, group, "font-size")
-    if not value:
-        return None
+FONT_SHORTHAND_SIZE = re.compile(r"(\d*\.?\d+)\s*(px|pt)\b")
+
+
+def font_size(group: ET.Element, text: ET.Element, parents: dict | None = None) -> tuple[float, str] | None:
+    """Effective font size of a text node: own style/attribute, else the
+    nearest ancestor's (inline style outranks a presentation attribute).
+    Accepts `font-size`, the presentation attribute and the CSS `font`
+    shorthand (`font: 9.3px 'Arial'`)."""
+    nodes = [text]
+    if parents is not None:
+        node = parents.get(text)
+        while node is not None:
+            nodes.append(node)
+            node = parents.get(node)
+    elif group is not text:
+        nodes.append(group)
+    for node in nodes:
+        styles = style_map(node)
+        value = styles.get("font-size") or node.get("font-size")
+        size = parse_font_size(value) if value else None
+        if size is not None:
+            return size
+        shorthand = styles.get("font", "")
+        if shorthand:
+            sizes = FONT_SHORTHAND_SIZE.findall(shorthand)
+            if sizes:
+                return parse_font_size("".join(sizes[-1]))
+    return None
+
+
+def parse_font_size(value: str) -> tuple[float, str] | None:
     match = re.fullmatch(r"\s*([0-9.]+)\s*([a-zA-Z]*)\s*", value)
     if not match:
         return None
@@ -276,14 +341,17 @@ def rotate_of(node: ET.Element, parents: dict) -> tuple[float, float, float]:
     return 0.0, 0.0, 0.0
 
 
-def text_chunks(group: ET.Element, text: ET.Element) -> list[tuple[float, float, str, ET.Element]]:
-    """(pen_x, pen_y, content, node) for every text chunk in document order.
+def text_chunks(group: ET.Element, text: ET.Element, parents: dict | None = None) -> list[tuple[float, float, str, ET.Element, str, float]]:
+    """(pen_x, pen_y, content, node, anchor, offset) for every text run.
 
     Each <tspan> may reset the pen with x/y or move it with dx/dy, so a split
     label really occupies several lines; the pen advances by the estimated
-    width of every chunk.
+    width of every run.  SVG anchors whole text chunks: a run that continues
+    the previous one (no x) shares its anchor, so the anchor offset computed
+    from the chunk's total width is returned separately and the run itself is
+    treated as start-anchored.
     """
-    chunks: list[tuple[float, float, str, ET.Element]] = []
+    raw: list[tuple[float, float, str, ET.Element, float, bool]] = []
 
     def first_number(node: ET.Element, name: str, default: float) -> float:
         value = node.get(name)
@@ -295,25 +363,49 @@ def text_chunks(group: ET.Element, text: ET.Element) -> list[tuple[float, float,
             return default
 
     def advance(content: str, node: ET.Element) -> float:
-        size = font_size(group, node)
+        size = font_size(group, node, parents)
         return text_width_em(content) * (size[0] if size else 7.0)
 
-    def walk(node: ET.Element, pen_x: float, pen_y: float):
+    def walk(node: ET.Element, pen_x: float, pen_y: float, started: bool):
+        explicit = node.get("x") is not None
         pen_x = first_number(node, "x", pen_x) + first_number(node, "dx", 0.0)
         pen_y = first_number(node, "y", pen_y) + first_number(node, "dy", 0.0)
+        starts = explicit or not started
         if node.text:
-            chunks.append((pen_x, pen_y, node.text, node))
+            raw.append((pen_x, pen_y, node.text, node, advance(node.text, node), starts))
             pen_x += advance(node.text, node)
+            started = True
         for child in node:
-            pen_x, pen_y = walk(child, pen_x, pen_y)
+            pen_x, pen_y = walk(child, pen_x, pen_y, started)
             if child.tail:
-                chunks.append((pen_x, pen_y, child.tail, node))
+                raw.append((pen_x, pen_y, child.tail, node, advance(child.tail, node), False))
                 pen_x += advance(child.tail, node)
         return pen_x, pen_y
 
-    walk(text, 0.0, 0.0)
-    if not chunks:
-        chunks.append((first_number(text, "x", 0.0), first_number(text, "y", 0.0), "", text))
+    walk(text, 0.0, 0.0, False)
+    if not raw:
+        return [(first_number(text, "x", 0.0), first_number(text, "y", 0.0), "", text, "start", 0.0)]
+
+    def anchor_of(node: ET.Element) -> str:
+        return (presentation(node, "text-anchor", node) or node.get("text-anchor")
+                or presentation(text, "text-anchor", text) or text.get("text-anchor") or "start").strip()
+
+    chunks = []
+    index = 0
+    while index < len(raw):
+        end = index
+        total = 0.0
+        while end < len(raw) and (end == index or not raw[end][5]):
+            total += raw[end][4]
+            end += 1
+        anchor = anchor_of(raw[index][3])
+        offset = {"middle": -total / 2, "end": -total}.get(anchor, 0.0)
+        # The first run is positioned by the anchor mapping itself; the
+        # continuing runs only get the chunk's anchor offset.
+        chunks.append((raw[index][0], raw[index][1], raw[index][2], raw[index][3], anchor, 0.0))
+        for run in raw[index + 1:end]:
+            chunks.append((run[0], run[1], run[2], run[3], "start", offset))
+        index = end
     return chunks
 
 
@@ -329,13 +421,12 @@ def text_box(group: ET.Element, text: ET.Element, parents: dict,
                 return None
     # The width table is deliberately narrow for detection (no false alarms);
     # repair validation passes a wider scale so the moved text is really clear.
-    text_anchor = (presentation(text, "text-anchor", text) or text.get("text-anchor") or "start").strip()
     corners = []
-    for pen_x, pen_y, content, node in text_chunks(group, text):
-        size = font_size(group, node)
+    for pen_x, pen_y, content, node, anchor, offset in text_chunks(group, text, parents):
+        size = font_size(group, node, parents)
         size = size[0] if size else 7.0
         width = text_width_em(content) * size * width_scale
-        anchor = (presentation(node, "text-anchor", node) or node.get("text-anchor") or text_anchor).strip()
+        pen_x += offset * width_scale
         x0 = {"middle": pen_x - width / 2, "end": pen_x - width}.get(anchor, pen_x)
         corners += [(x0 - gap, pen_y - 0.9 * size - gap), (x0 + width + gap, pen_y - 0.9 * size - gap),
                     (x0 + width + gap, pen_y + 0.25 * size + gap), (x0 - gap, pen_y + 0.25 * size + gap)]
@@ -353,6 +444,33 @@ def shrink(box, fraction=0.1):
     x0, y0, x1, y1 = box
     dx, dy = (x1 - x0) * fraction, (y1 - y0) * fraction
     return x0 + dx, y0 + dy, x1 - dx, y1 - dy
+
+
+def subscript_rendered_ok(group: ET.Element, expected: str, desired: str) -> bool:
+    """True when every digit that `desired` would subscript is already inside a
+    baseline-shift="sub" tspan (and no other digit is), i.e. the SVG already
+    typesets the formula correctly with real subscripts."""
+    if len(expected) != len(desired):
+        return False
+    chars: list[tuple[str, bool]] = []
+
+    def walk(node: ET.Element, flag: bool) -> None:
+        shift = (presentation(node, "baseline-shift", node) or "").lower()
+        flag = flag or shift in {"sub", "subscript"}
+        if node.text:
+            chars.extend((c, flag) for c in node.text)
+        for child in node:
+            walk(child, flag)
+            if child.tail:
+                chars.extend((c, flag) for c in child.tail)
+
+    for text in [e for e in group.iter() if local(e.tag) == "text"]:
+        walk(text, False)
+    plain = "".join(c for c, _ in chars)
+    if plain != expected:
+        return False
+    return all(flag == (expected[i].isdigit() and desired[i] != expected[i])
+               for i, (_, flag) in enumerate(chars) if expected[i].isdigit())
 
 
 def boxes_overlap(a, b) -> bool:
@@ -420,15 +538,25 @@ class Repair:
             return
         desired = format_card(expected) if kind == "card" else (format_formula(expected) if kind in {"name", "legend"} else expected)
         actual = group_text(group)
-        content_bad = norm_text(actual) != norm_text(expected)
+        if kind == "panel":
+            # 分图编号按 (a)、(b) 顺序，id 即决定应有文字；逐字比较，不做宽窄归一。
+            content_bad = actual.strip() != expected
+        else:
+            content_bad = norm_text(actual) != norm_text(expected)
         # Normalisation is for comparing content, not for inventing a chemical
         # subscript problem.  Multi-word names with equivalent whitespace and an
         # already subscripted decimal formula must remain untouched.
         formula_bad = (kind in {"name", "legend", "card"} and desired != expected
                        and actual != desired and norm_text(actual) == norm_text(expected))
+        if formula_bad and subscript_rendered_ok(group, expected, desired):
+            # The digits are already typeset as <tspan baseline-shift="sub">;
+            # that is a correct rendering, not a missing subscript.
+            formula_bad = False
         if content_bad or formula_bad:
             replace_group_text(group, desired)
-            if content_bad:
+            if kind == "panel":
+                self.record(element_id, f"分图编号与模板要求不一致（原值：{actual!r}）", f"改为 {desired}")
+            elif content_bad:
                 self.record(element_id, f"文字与 data.json 不一致（原值：{actual!r}）", f"按 data.json 修正为 {desired!r}")
             else:
                 self.record(element_id, "化学式计量数未使用下标", "仅将化学式计量数改为下标，卡片编号保持基线")
@@ -522,7 +650,7 @@ class Repair:
             group = owner
             nodes = [text] + [e for e in text.iter() if local(e.tag) == "tspan" and ("font-size" in e.attrib or "font-size" in style_map(e))]
             for node in nodes:
-                size = font_size(group, node)
+                size = font_size(group, node, self.parents)
                 if size is None:
                     continue
                 value, _unit = size
@@ -656,20 +784,29 @@ class Repair:
                 shifts = []
                 if why == "超出画布" and canvas:
                     # Bring the box just inside the canvas first, then test it.
+                    # A 0.5 pt inward pad keeps the edge inside after the x/y
+                    # values are written with limited precision, and a second,
+                    # further-inward variant survives a curve right at the edge.
                     box = candidate_box()
                     dx = dy = 0.0
                     if box[2] > canvas[2]:
-                        dx = canvas[2] - box[2]
+                        dx = canvas[2] - box[2] - 0.5
                     elif box[0] < canvas[0]:
-                        dx = canvas[0] - box[0]
+                        dx = canvas[0] - box[0] + 0.5
                     if box[3] > canvas[3]:
-                        dy = canvas[3] - box[3]
+                        dy = canvas[3] - box[3] - 0.5
                     elif box[1] < canvas[1]:
-                        dy = canvas[1] - box[1]
+                        dy = canvas[1] - box[1] + 0.5
                     shifts.append((dx, dy))
                     for step in [0.5 * k for k in range(1, 13)]:
                         shifts.append((dx, dy + preferred * step))
                         shifts.append((dx, dy - preferred * step))
+                    if dx:
+                        inward = 1.0 if dx > 0 else -1.0  # same sign as dx = further inside
+                        for extra in (1.0, 2.0, 4.0, 8.0, 16.0):
+                            shifts.append((dx + inward * extra, dy))
+                            for step in [0.5 * k for k in range(1, 7)]:
+                                shifts.append((dx + inward * extra, dy + preferred * step))
                 for step in [0.5 * k for k in range(1, 25)]:
                     shifts.append((0.0, preferred * step))
                 for dx in (1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 4.0, -4.0, 6.0, -6.0):
@@ -692,6 +829,11 @@ class Repair:
                         break
                 if resolved is None:
                     place(0.0, 0.0)
+                    # The conflict is real (detected above); say so instead of
+                    # silently leaving it unreported.
+                    if f"{element_id}:{why}" not in moved:
+                        moved.add(f"{element_id}:{why}")
+                        self.record(element_id, f"文字{why}", "未找到不与其他元素冲突的位移，未移动；需人工调整版面")
                     continue
                 progress = True
                 new_box = text_box(self.groups[element_id], text, self.parents)
@@ -722,6 +864,9 @@ class Repair:
             card = sample.get("card")
             if isinstance(card, dict) and card.get("name") is not None:
                 self.text_check(f"card-{i}", str(card["name"]), "card")
+        for panel_id, label in (("panel-a", "(a)"), ("panel-b", "(b)")):
+            # 任务书：分图编号按 (a)、(b) 顺序；id 决定应有文字，与 data.json 无关。
+            self.text_check(panel_id, label, "panel")
         for panel in ("a", "b"):
             panel_data = self.data.get("panels", {}).get(panel, {})
             if isinstance(panel_data, dict) and "x_range" in panel_data:

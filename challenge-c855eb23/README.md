@@ -8,7 +8,7 @@ python -X utf8 plot_cycles.py input.csv request.json output
 
 ## Input
 
-A UTF-8/UTF-8-BOM CSV and the exact JSON request fields documented in `SKILL.md`. Column order is arbitrary. The implementation supports common cycle/step aliases, English and Chinese step labels, current-sign fallback, V/mV, Ah/mAh, single per-step-reset capacity, and separate cumulative charge/discharge capacity columns.
+A UTF-8/UTF-8-BOM CSV and the exact JSON request fields documented in `SKILL.md`. Column order is arbitrary; a header separated by semicolons or tabs instead of commas (EC-Lab text export) is also read. The implementation supports common cycle/step aliases, EC-Lab headers such as `cycle number`, `Ewe/mV`, `I/mA`, `Capacity/mA.h`, English and Chinese step labels, current-sign fallback, V/mV, Ah/mAh/mA.h/mA·h/A.h, single per-step-reset capacity, and separate cumulative charge/discharge capacity columns.
 
 ## Output
 
@@ -28,4 +28,4 @@ python -m pip install -r requirements.txt
 python -X utf8 ../work/test_skill.py   # repository checkout only; synthetic tests
 ```
 
-The test scripts are outside the submission package. The official public case passed the independent 100-cycle numeric/SVG regression in `../work/test_public_case.py`; seven additional official-schema synthetic variants passed `../work/test_hidden_variants.py`, including 500-cycle point counts and narrow-figure label placement.
+The test scripts are outside the submission package. The official public case passed the independent 100-cycle numeric/SVG regression in `../work/test_public_case.py`; seven additional official-schema synthetic variants passed `../work/test_hidden_variants.py`, including 500-cycle point counts and narrow-figure label placement; ten BioLogic EC-Lab-shaped inputs (exact diagnosed header, unit and delimiter variants) plus a simulated no-Arial machine passed `../work/test_s02_biologic.py`. `example/figure.svg` and `example/metrics.json` are the script's output on the public case.
