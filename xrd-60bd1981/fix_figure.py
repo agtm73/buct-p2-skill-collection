@@ -188,8 +188,12 @@ def font_size(group: ET.Element, text: ET.Element) -> tuple[float, str] | None:
     try:
         value = float(match.group(1))
         unit = (match.group(2) or "px").lower()
-        # CSS/SVG user units are px; journal limits are expressed in points.
-        factors = {"px": 72.0 / 96.0, "pt": 1.0, "pc": 12.0, "in": 72.0,
+        # Matplotlib writes its point-based Text font size as an SVG `px`
+        # number (7 pt in Python becomes `font-size: 7px`).  The task's
+        # template uses that convention, so px and pt numerics are equivalent
+        # here; applying CSS's 96 dpi conversion would enlarge every 7 px label
+        # and miss the deliberately oversized 10 px panel captions.
+        factors = {"px": 1.0, "pt": 1.0, "pc": 12.0, "in": 72.0,
                    "cm": 72.0 / 2.54, "mm": 72.0 / 25.4, "q": 72.0 / 101.6}
         if unit not in factors:
             return None
@@ -201,6 +205,9 @@ def font_size(group: ET.Element, text: ET.Element) -> tuple[float, str] | None:
 def expected_tick_text(value: float) -> str:
     if abs(value) < 5e-10:
         value = 0.0
+    nearest_integer = round(value)
+    if math.isclose(value, nearest_integer, rel_tol=0, abs_tol=1e-6):
+        value = float(nearest_integer)
     return f"{value:.10g}"
 
 
@@ -209,6 +216,7 @@ class Repair:
         self.root = root
         self.data = data
         self.groups = {e.get("id"): e for e in root.iter() if e.get("id")}
+        self.parents = {child: parent for parent in root.iter() for child in parent}
         self.issues: dict[str, dict[str, object]] = {}
 
     def record(self, element: str, problem: str, fix: str) -> None:
@@ -232,6 +240,26 @@ class Repair:
             else:
                 self.record(element_id, "化学式计量数未使用下标", "仅将化学式计量数改为下标，卡片编号保持基线")
 
+    def panel_clip_bounds(self, panel: str) -> tuple[float, float] | None:
+        """Read the axes x-extent from the template's existing curve clipPath."""
+        for i in range(1, len(self.data.get("samples", [])) + 1):
+            curve = self.groups.get(f"curve-{panel}{i}")
+            if curve is None:
+                continue
+            for path in curve.iter():
+                match = re.fullmatch(r"url\(#([^)]+)\)", path.get("clip-path", ""))
+                if not match:
+                    continue
+                clip = self.groups.get(match.group(1))
+                if clip is None:
+                    continue
+                rect = next((e for e in clip.iter() if local(e.tag) == "rect"), None)
+                if rect is not None and rect.get("x") and rect.get("width"):
+                    x, width = float(rect.get("x")), float(rect.get("width"))
+                    if width > 0:
+                        return x, width
+        return None
+
     def ticks_check(self, panel: str, limits: list[float]) -> None:
         if len(limits) != 2:
             return
@@ -245,17 +273,29 @@ class Repair:
         if len(indexed) < 2:
             return
         lo, hi = map(float, limits)
+        clip_bounds = self.panel_clip_bounds(panel)
         for index, (_, element_id, group) in enumerate(indexed):
-            expected = lo + (hi - lo) * index / (len(indexed) - 1)
+            texts = [e for e in group.iter() if local(e.tag) == "text"]
+            x = float(texts[0].get("x")) if texts and texts[0].get("x") else None
+            if clip_bounds is not None and x is not None:
+                # Tick labels need not span the full x_range (public panel b is
+                # 29..32 inside 28.5..32.5).  Map each actual SVG tick x through
+                # the axes clip rectangle instead of inventing equal fractions.
+                clip_x, clip_width = clip_bounds
+                expected = lo + (hi - lo) * (x - clip_x) / clip_width
+            else:
+                # Minimal synthetic/legacy packages without clipPaths retain the
+                # former endpoint-spanning fallback; official templates use above.
+                expected = lo + (hi - lo) * index / (len(indexed) - 1)
             actual = norm_text(group_text(group))
             try:
-                valid = NUMBER.fullmatch(actual) is not None and math.isclose(float(actual), expected, rel_tol=0, abs_tol=1e-7)
+                valid = NUMBER.fullmatch(actual) is not None and math.isclose(float(actual), expected, rel_tol=0, abs_tol=1e-6)
             except ValueError:
                 valid = False
             if not valid:
                 value = expected_tick_text(expected)
                 replace_group_text(group, value)
-                self.record(element_id, f"横轴刻度与 data.json 的 x_range 及线性等距位置不一致（原值：{actual!r}）", f"修正为 {value}")
+                self.record(element_id, f"横轴刻度与 data.json 的 x_range 及实际 SVG 坐标不一致（原值：{actual!r}）", f"修正为 {value}")
 
     def colors_check(self) -> None:
         samples = self.data.get("samples", [])
@@ -276,28 +316,36 @@ class Repair:
                     self.record(prefix, "颜色与同一样品在分图 (a) 中的曲线不一致", f"统一为同一样品曲线颜色 {color}，不改变几何坐标")
 
     def fonts_check(self) -> None:
-        for element_id, group in self.groups.items():
-            texts = [e for e in group.iter() if local(e.tag) == "text"]
-            for text in texts:
-                nodes = [text] + [e for e in text.iter() if local(e.tag) == "tspan" and ("font-size" in e.attrib or "font-size" in style_map(e))]
-                for node in nodes:
-                    size = font_size(group, node)
-                    if size is None:
-                        continue
-                    value, _unit = size
-                    if 6.0 <= value <= 8.0:
-                        continue
-                    # A true chemical subscript may be smaller. PDF numbers may not use this exception.
-                    smaller_chemical = value < 6.0 and any(
-                        local(t.tag) == "tspan" and (t.get("baseline-shift", "").lower() in {"sub", "subscript"})
-                        and not re.search(r"PDF|#|-", "".join(t.itertext()), re.I)
-                        for t in text.iter()
-                    ) and not element_id.startswith("card-")
-                    if smaller_chemical:
-                        continue
-                    # Explicitly set only offending text nodes, not every descendant.
-                    set_style_property(node, "font-size", "7pt")
-                    self.record(element_id, f"文字字号 {value:g} 不在 6–8 pt 要求内", "将该文字设为 7 pt；保留文字内容和位置")
+        # Attribute each text node to its nearest identified owner.  Iterating
+        # every ancestor group (figure_1, axes_1, ...) revisited the same text
+        # dozens of times and produced a non-element `figure_1` issue.
+        for text in [e for e in self.root.iter() if local(e.tag) == "text"]:
+            owner = self.parents.get(text)
+            while owner is not None and not owner.get("id"):
+                owner = self.parents.get(owner)
+            if owner is None:
+                continue
+            element_id = owner.get("id")
+            group = owner
+            nodes = [text] + [e for e in text.iter() if local(e.tag) == "tspan" and ("font-size" in e.attrib or "font-size" in style_map(e))]
+            for node in nodes:
+                size = font_size(group, node)
+                if size is None:
+                    continue
+                value, _unit = size
+                if 6.0 <= value <= 8.0:
+                    continue
+                # A true chemical subscript may be smaller. PDF numbers may not use this exception.
+                smaller_chemical = value < 6.0 and any(
+                    local(t.tag) == "tspan" and (t.get("baseline-shift", "").lower() in {"sub", "subscript"})
+                    and not re.search(r"PDF|#|-", "".join(t.itertext()), re.I)
+                    for t in text.iter()
+                ) and not element_id.startswith("card-")
+                if smaller_chemical:
+                    continue
+                # Explicitly set only offending text nodes, not every descendant.
+                set_style_property(node, "font-size", "7pt")
+                self.record(element_id, f"文字字号 {value:g} 不在 6–8 pt 要求内", "将该文字设为 7 pt；保留文字内容和位置")
 
     def card_baseline_check(self) -> None:
         for element_id, group in self.groups.items():

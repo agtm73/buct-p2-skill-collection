@@ -254,21 +254,28 @@ def run(raw_path, design_path, out):
     groups = design["groups"]
     positions = {group: i for i, group in enumerate(groups)}
     paired = design["paired"]
-    rng = np.random.default_rng(7319)
     units = sorted({r["unit"] for r in aggregated})
-    shared_jitter = {unit: value for unit, value in zip(units, rng.uniform(-0.12, 0.12, len(units)))}
+
+    def evenly_spaced_jitter(unit_ids):
+        # Random offsets can make distinct biological points almost completely
+        # overlap. Even spacing keeps every point visible and is shared across
+        # conditions for paired units.
+        offsets = np.linspace(-0.4, 0.4, len(unit_ids)) if len(unit_ids) > 1 else [0.0]
+        return dict(zip(unit_ids, offsets))
+
+    shared_jitter = evenly_spaced_jitter(units)
     fig, ax = plt.subplots(figsize=(width / 2.54, 7.2 / 2.54))
     point_records = []
     colors = plt.cm.Set2(np.linspace(0, 0.85, len(groups)))
     for gi, group in enumerate(groups):
         subset = sorted((r for r in aggregated if r["group"] == group), key=lambda r: r["unit"])
         jitter_values = (shared_jitter if paired else
-                         {r["unit"]: value for r, value in zip(subset, rng.uniform(-0.12, 0.12, len(subset)))})
+                         evenly_spaced_jitter([r["unit"] for r in subset]))
         for pi, row in enumerate(subset, start=1):
             x = gi + jitter_values[row["unit"]]
-            ax.plot([x], [row["value"]], "o", ms=3.0, color=colors[gi],
+            ax.plot([x], [row["value"]], "o", ms=1.8, color=colors[gi],
                     markeredgecolor="black", markeredgewidth=0.3,
-                    gid=f"pts-{gi + 1}-{pi}", zorder=3)
+                    gid=f"pts-{gi + 1}-{pi}", zorder=5)
             point_records.append({"group": group, "unit": row["unit"],
                                   "x": x, "value": float(row["value"])})
     if paired:
@@ -280,8 +287,10 @@ def run(raw_path, design_path, out):
             ys = [float(next(r["value"] for r in subset if r["group"] == group)) for group in groups]
             ax.plot(xs, ys, "-", color="0.65", lw=0.6, zorder=1, gid=f"pair-{unit}")
     for gi, summary in enumerate(summaries):
-        ax.plot([gi], [summary["center"]], marker="D", ms=4.2, color="black",
-                gid=f"mean-{gi + 1}", zorder=5)
+        # A short mean line leaves the biological points visible; a large filled
+        # marker can completely hide a central point in paired or dense groups.
+        ax.plot([gi - 0.12, gi + 0.12], [summary["center"]] * 2, color="black",
+                lw=1.2, gid=f"mean-{gi + 1}", zorder=4)
         if summary["error_on_analysis_scale"] is not None:
             ax.plot([gi, gi], [summary["lower"], summary["upper"]], color="black",
                     lw=0.9, gid=f"err-{gi + 1}", zorder=4)

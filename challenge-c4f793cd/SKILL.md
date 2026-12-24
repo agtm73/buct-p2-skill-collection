@@ -19,7 +19,7 @@ Successful outputs are `figure.svg`, `figure.png` (600 dpi), `caption.txt`, meas
 
 1. Resolve `columns.group`, `unit`, `technical`, and `value`; `technical=null` means one measurement per group/unit. Read UTF-8-BOM, strip group names, coerce scientific notation and missing values numerically, and exclude groups not in the fixed `groups` list.
 2. A biological unit, not a well, contributes one point and one to n. Empty/`NA`/`nan` unit identifiers and missing/invalid measurements do not contribute. When technical replicates exist, average all available valid measurements **within each group/unit first**, including designs with unequal numbers of valid technical replicates across units. Duplicate group/unit rows with `technical=null` are ambiguous and produce an error rather than being silently counted twice.
-3. For unpaired designs, unit identifiers need only be unique within a group. For paired designs, identifiers span conditions: after unit-level aggregation, intersect units across every target group and remove incomplete units from **all** groups. Draw one `pair-<unit>` line per complete unit using the same deterministic horizontal offset in every condition.
+3. For unpaired designs, unit identifiers need only be unique within a group. For paired designs, identifiers span conditions: after unit-level aggregation, intersect units across every target group and remove incomplete units from **all** groups. Draw one `pair-<unit>` line per complete unit using the same deterministic horizontal offset in every condition. Assign evenly spaced offsets within each group (shared across conditions when paired), rather than random jitter, so distinct biological points do not collapse onto one another.
 
 ## Analysis scale and errors
 

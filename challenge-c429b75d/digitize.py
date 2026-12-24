@@ -650,11 +650,66 @@ def write_csv(path: Path, series: list[dict], extracted: list[list[dict]]) -> in
     return count
 
 
+def finalize_result(out: Path, result: dict) -> dict:
+    """Add the current Harbor case's exact output-contract fields when available."""
+    case_path = Path("/input/case.json")
+    if not case_path.is_file():
+        return result
+    try:
+        case = json.loads(case_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        result["status"] = "partial"
+        result["contract_error"] = f"{type(exc).__name__}: {exc}"
+        return result
+    result["case_id"] = case.get("case_id")
+    if result.get("status") == "success":
+        result["status"] = "complete"
+    contract = case.get("output_contract") or {}
+    if not isinstance(contract, dict):
+        result["status"] = "partial"
+        result["contract_error"] = "output_contract is not an object"
+        return result
+    for key, spec in contract.items():
+        if not isinstance(spec, dict):
+            continue
+        kind = spec.get("type")
+        value = spec.get("value")
+        if kind == "path":
+            candidate = out / Path(str(value or key)).name
+            result[key] = value if candidate.is_file() else None
+            if spec.get("required") and not candidate.is_file():
+                result["status"] = "partial" if result.get("status") == "complete" else "failed"
+        elif key in result:
+            continue
+        elif key in ("uncertainty", "uncertainties"):
+            result[key] = [result.get("uncertainty") or result.get("error") or "Image-derived estimates; see diagnostics.json"]
+        elif key == "evidence":
+            result[key] = ["diagnostics.json"]
+        elif kind == "array":
+            result[key] = result.get("outputs", [])
+        elif kind == "object":
+            result[key] = {"outputs": result.get("outputs", []), "row_count": result.get("row_count", 0),
+                           "series_count": result.get("series_count", 0)}
+        elif kind == "boolean":
+            result[key] = result.get("status") == "complete"
+        elif kind == "number":
+            result[key] = result.get("row_count", 0)
+        else:
+            result[key] = value if value is not None else result.get("status")
+    result.setdefault("uncertainties", ["CSV values are image-derived estimates; see diagnostics.json"])
+    return result
+
+
+def write_result(out: Path, result: dict) -> None:
+    (out / "result.json").write_text(json.dumps(finalize_result(out, result), ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def failure_outputs(out: Path, message: str) -> None:
     out.mkdir(parents=True, exist_ok=True)
     (out / "data.csv").write_text("series,x,y\n", encoding="utf-8")
     (out / "diagnostics.json").write_text(json.dumps({"status": "failed", "error": message, "estimated_data": False}, ensure_ascii=False, indent=2), encoding="utf-8")
-    (out / "result.json").write_text(json.dumps({"status": "failed", "row_count": 0, "error": message}, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_result(out, {"status": "failed", "row_count": 0, "series_count": 0,
+                       "outputs": ["data.csv"], "error": message, "uncertainty": message})
 
 
 def main(argv: list[str]) -> int:
@@ -728,9 +783,9 @@ def main(argv: list[str]) -> int:
         }
         (out / "diagnostics.json").write_text(json.dumps(diagnostics, ensure_ascii=False, indent=2), encoding="utf-8")
         status = diagnostics["status"]
-        (out / "result.json").write_text(json.dumps({"status": status, "row_count": row_count,
+        write_result(out, {"status": status, "row_count": row_count,
             "series_count": len(series), "outputs": ["data.csv", "figure.svg"],
-            "diagnostics": "diagnostics.json", "estimate_not_original_data": True}, ensure_ascii=False, indent=2), encoding="utf-8")
+            "diagnostics": "diagnostics.json", "estimate_not_original_data": True})
         return 0
     except Exception as exc:
         message = f"{type(exc).__name__}: {exc}"

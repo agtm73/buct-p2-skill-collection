@@ -15,6 +15,8 @@ import numpy as np
 plt.rcParams.update({
     "font.family": "Arial", "font.size": 6,
     "svg.fonttype": "none", "axes.linewidth": 0.6,
+    "mathtext.fontset": "custom", "mathtext.rm": "Arial",
+    "mathtext.it": "Arial", "mathtext.bf": "Arial",
 })
 
 
@@ -307,6 +309,8 @@ def run(csv_path, request_path, out):
             handles.append(cycle_handle)
             labels.append(str(cycle))
             label_cycles.append(cycle)
+    # Use the custom Arial mathtext font set for a readable superscript unit;
+    # a literal U+207B is missing from the public renderer's Arial substitute.
     ax.set_xlabel("Specific capacity (mAh g$^{-1}$)")
     ax.set_ylabel("Voltage (V)")
     ax.set_title("Charge/discharge", fontsize=7)
@@ -341,7 +345,9 @@ def run(csv_path, request_path, out):
     perf.set_xlim(min(halves) - 0.5, max(halves) + 0.5)
     safe_limits(perf, [p[1] for p in retention_points])
     safe_limits(ce_ax, [p[1] for p in ce_points])
-    fig.subplots_adjust(left=0.10, right=0.90, bottom=0.18, top=0.88)
+    # Reserve room for the twin-axis label.  At right=0.90 the public 8.3 cm
+    # SVG put "Coulombic efficiency (%)" at x=237.13 on a 235.28 pt canvas.
+    fig.subplots_adjust(left=0.10, right=0.84, bottom=0.18, top=0.88)
     fig.savefig(out / "figure.svg")
     fig.savefig(out / "figure.png", dpi=200)
     plt.close(fig)

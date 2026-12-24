@@ -9,18 +9,24 @@ description: 从 PNG/JPG 二维折线图或竖棒图按 meta.json 标定坐标�
 
 输出是图片估读，不是原始实验数据。必须保留像素采样、线宽、颜色匹配、遮挡和插值带来的不确定性；不得把源位图整体嵌入 SVG，也不得用看似精确的数值掩盖误差。
 
-## 静态入口
+## Harbor 运行入口
+
+先读取 `/input/case.json` 与 `/input/task.md`，确认案例给出的真实图片路径、`meta.json` 路径、`case_id` 和 `output_contract`。中间文件放 `/app/work`，最终文件放 `/app/output`。
 
 ```bash
-python -X utf8 digitize.py <图片.png|jpg> <meta.json> <输出目录>
+python -X utf8 /skills/weekly-skill/digitize.py <图片.png|jpg> <meta.json> /app/output
 ```
 
-入口已完整实现，无需 Agent 现场写代码。输出：
+如果 `/skills/weekly-skill/` 不存在，使用本 `SKILL.md` 所在目录中的 `digitize.py`；没有 `python` 时改用 `python3`。入口已完整实现，无需 Agent 现场写代码。依赖见 `requirements.txt`；缺依赖时先安装并在结果限制中记录。
+
+脚本输出：
 
 - `data.csv`：表头严格为 `series,x,y`；
 - `figure.svg`：坐标、文字、图例和真实 `path`/`line`/`rect` 数据对象；
 - `diagnostics.json`：真实标定方法、覆盖率、颜色距离、采样厚度和 y 不确定度；
 - `result.json`：实际状态、行数和系列数。
+
+运行后必须对照当前案例的 `output_contract` 补齐 `result.json` 的全部必填字段并保留原样 `case_id`；路径指向 `/app/output` 中真实存在的文件。`complete` 仅用于数据表和 SVG 均真实生成且必要检查通过的情况，否则写 `partial` 或 `failed`，在 `limitations`/`uncertainty` 中说明未完成的系列、渲染检查或工具缺口。不得只返回脚本用法或文字建议。
 
 ## 执行步骤
 
