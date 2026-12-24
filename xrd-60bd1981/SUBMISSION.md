@@ -16,7 +16,7 @@ python -X utf8 fix_figure.py <图稿包目录> <输出目录>
 
 # 好效果
 
-最终脚本生成的公开示例 SVG 已随包放在 `示例出图/figure.svg`。已用官方公开 `示例图稿包/` 做端到端与独立契约回归，第四轮输出在 `work/public_v4_out/`，检查脚本为 `work/test_public_case.py`。公开案例实际检出并修复 8 个元素：`plabel-3-2` 的 52.0→51.0、`card-3` 化学式下标、3 个图例文字颜色、`panel-a`/`panel-b` 的 10 pt 字号，以及输入 PNG 的 150 dpi；正确刻度 29、30、31、32 保持不改。
+最终脚本生成的公开示例 SVG 已随包放在 `example/figure.svg`。已用官方公开 `示例图稿包/` 做端到端与独立契约回归，第四轮输出在 `work/public_v4_out/`，检查脚本为 `work/test_public_case.py`。公开案例实际检出并修复 8 个元素：`plabel-3-2` 的 52.0→51.0、`card-3` 化学式下标、3 个图例文字颜色、`panel-a`/`panel-b` 的 10 pt 字号，以及输入 PNG 的 150 dpi；正确刻度 29、30、31、32 保持不改。
 
 - 独立程序从 `data.json` 和源 SVG `clipPath` 重算 6 条曲线的全部横坐标、纵坐标仿射关系及 24 根卡片竖线位置；输出点数和几何均一致，所有 id、文字元素数量和画布不变。
 - 输出 `issues.json` 恰好为上述 8 项，每项只有 `element/problem/fix`，没有 `figure_1` 误报。最终 PNG 为 980×1524、300 dpi；用 PyMuPDF 独立重渲染最终 SVG 后逐像素一致。
