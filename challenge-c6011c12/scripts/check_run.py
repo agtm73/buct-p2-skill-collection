@@ -29,6 +29,8 @@ def main():
     try:
         case = read_json(case_path)
         result = read_json(output / "result.json")
+        if not isinstance(case, dict) or not isinstance(result, dict):
+            raise ValueError("case and result JSON must contain objects")
     except (OSError, ValueError) as exc:
         return emit({"ok": False, "mode": "structure_only" if args.structure_only else "runtime", "errors": [f"cannot read case/result: {exc}"]}, args.report)
     contract_errors, checked = validate_contract(case, result, args.required)
@@ -37,8 +39,11 @@ def main():
     style_path = Path(args.style) if args.style else output / "style_config.json"
     review_path = Path(args.review) if args.review else output / "review.json"
     artifacts = list(args.artifact)
+    figures = []
     try:
         asset_map = read_json(asset_path)
+        if not isinstance(asset_map, dict):
+            raise ValueError("asset map JSON must contain an object")
         assets = asset_map.get("assets", [])
         figures = asset_map.get("figures", [])
         if not isinstance(assets, list) or not assets:
@@ -46,7 +51,10 @@ def main():
             assets = []
         asset_ids = set()
         for index, asset in enumerate(assets):
-            asset_id = asset.get("asset_id") if isinstance(asset, dict) else None
+            if not isinstance(asset, dict):
+                errors.append(f"assets[{index}] must be an object")
+                continue
+            asset_id = asset.get("asset_id")
             if not asset_id or asset_id in asset_ids:
                 errors.append(f"assets[{index}] needs a unique asset_id")
             asset_ids.add(asset_id)
@@ -87,6 +95,8 @@ def main():
         errors.append(f"invalid asset map: {exc}")
     try:
         style = read_json(style_path)
+        if not isinstance(style, dict):
+            raise ValueError("style config JSON must contain an object")
         palette = style.get("palette", {})
         if not isinstance(palette, dict) or not palette:
             errors.append("style_config.palette must define reusable color tokens")
@@ -104,6 +114,9 @@ def main():
         if not isinstance(style.get("object_styles"), dict) or not style.get("object_styles"):
             errors.append("style_config.object_styles must map scientific object roles to reusable drawing rules")
         for index, reference in enumerate(style.get("source_references", [])):
+            if not isinstance(reference, dict):
+                errors.append(f"source_references[{index}] must be an object")
+                continue
             source = existing_input(reference.get("path", ""), case_path.parent)
             if not source.is_file():
                 errors.append(f"source_references[{index}] path is not a real file: {source}")
@@ -113,17 +126,21 @@ def main():
         for index, figure in enumerate(figures):
             if figure.get("style_config_sha256") != style_digest:
                 errors.append(f"figures[{index}] style_config_sha256 does not match the confirmed style configuration")
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
         errors.append(f"invalid style config: {exc}")
     try:
         review = read_json(review_path)
         errors.extend(validate_evidence(review, args.structure_only, output, artifacts))
-        if not args.structure_only and isinstance(review, dict):
-            for index, item in enumerate(review.get("render_review", {}).get("artifact_reviews", [])):
+        render = review.get("render_review", {}) if isinstance(review, dict) else {}
+        if not args.structure_only and isinstance(render, dict):
+            for index, item in enumerate(render.get("artifact_reviews", [])):
+                if not isinstance(item, dict):
+                    errors.append(f"artifact_reviews[{index}] must be an object")
+                    continue
                 missing = REVIEW_CHECKS - set(item.get("checks", {}))
                 if missing:
                     errors.append(f"artifact_reviews[{index}] missing checks: {sorted(missing)}")
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
         if not args.structure_only:
             errors.append(f"invalid review: {exc}")
         else:

@@ -9,7 +9,7 @@ description: Rewrite only numbered, highlighted scientific-manuscript passages t
 
 编辑已经圈定目标，本 Skill 负责改好，而非重新决定是否值得编辑。只处理原稿中**编号且按任务要求定位（固定案例为黄色高亮）**的段落；未编号段落仅供理解，绝不改写。固定案例通常 E01—E08，公开 P01 为九处，但以当前输入实际清单为准，不因数量预期补造目标。
 
-输入为完整 Word 原稿及随附编辑要求、研究设计/术语说明和锁定要求。保持原稿语言、体裁、编号、引用体系和作者指定风格。不得联网补事实，不得输出整篇重写，不得把计划、构造示例、拟验证事项或解释写成已完成研究。
+输入为完整 Word 原稿及随附编辑要求、研究设计/术语说明和锁定要求。保持原稿语言、体裁、编号、引用体系和作者指定风格。不得联网补事实，不得输出整篇重写，不得把计划、构造示例、拟验证事项或解释写成已完成研究。声明的 Word 或目标原段缺失时，`status` 必须为 `无法判断` 或 `部分完成`，只记录已核实的目标范围与缺口；不得根据 E 编号、题面摘要或体裁常识生成替换稿。空结果不冒充完成，仍须按明确目标清单运行验证器并保留缺项报告。
 
 ## 一、读取原稿并锁定范围
 
@@ -22,7 +22,7 @@ description: Rewrite only numbered, highlighted scientific-manuscript passages t
 
    该脚本只提取 OOXML 段落、文字和高亮，不判断编辑目标或语义。若编号与高亮不一致、目标跨段、文本框/批注未提取或解析失败，回到可用 Word 工具人工核查，不猜测目标。
 3. 建立“允许替换文本”与“只读上下文”清单。目标段内可以调整衔接；未编号段、锁定句和作者明确保留文本不得更改。
-4. 不预写固定 C01—C03 答案。每次从当前 Word 和随附材料重建目标及保护点。
+4. 不预写固定 C01—C03 答案。每次从当前 Word 和随附材料重建目标及保护点。逐项目标保存精确 `original_text` 与段落定位；黄色只定位具体问题，授权替换范围仍是该编号段，不能把高亮片段误当整段，也不能顺带修改未编号上下文。
 
 ## 二、逐段建立保真账本
 
@@ -52,7 +52,7 @@ description: Rewrite only numbered, highlighted scientific-manuscript passages t
 
 ## 四、逐项保真回读
 
-将替换稿与原段逐命题对照，而非只检查关键词：
+将替换稿与原段逐命题对照，而非只检查关键词。为每项保留点建立 `evidence_map`：`original_quote` 必须逐字来自 `original_text`，`replacement_excerpt` 必须逐字来自 `replacement_text`，`preserved_point` 说明二者共同保住的事实、条件、证据或论断；删除的空泛表达不必伪造对应改句，但所有独有命题都必须有映射或明确的无损合并说明。逐项核对：
 
 - 是否新增/篡改数据、研究活动、对象、方法或引文？
 - 是否改变比较方向、阶段顺序、例外、否定或共同前提？
@@ -70,13 +70,15 @@ description: Rewrite only numbered, highlighted scientific-manuscript passages t
 `result` 为对象，含 `passages` 数组；每个目标依次包含：
 
 - `target_id`：如 `E01`；
+- `source_locator`：对象，至少含正整数 `paragraph_index`，定位原目标段；
+- `original_text`：从该目标段逐字复制的原句/原段，供差异回查，不是新增编辑范围；
 - `replacement_text`：可直接替换的完整目标段文本，不含编号解析说明；
-- `fidelity_check`：对象，含 `preserved_facts`、`evidence_and_claims`、`citations`、`scope`、`change_summary`、`residual_risks`，分别记录保真核对、改动与待复核项。
+- `fidelity_check`：对象，含非空的 `preserved_facts`、`evidence_and_claims`、`citations`、`scope`、`change_summary`，字符串数组 `residual_risks`，以及非空 `evidence_map`。映射每项含 `original_quote`、`replacement_excerpt`、`preserved_point`，两个摘录分别必须是原句与改后稿的精确子串。
 
-外层 `evidence` 记录输入文件、目标定位和必要差异依据；`uncertainties` 为数组，无未决项时为空。保真核对表须逐段对应，不能只给笼统“均已保留”。如运行器要求 `/app/output/result.json`，按同一结构保存。结构检查：
+外层 `evidence` 记录输入路径/哈希、声明 Word 的可用状态、目标定位和必要差异依据；`uncertainties` 为数组，无未决项时为空。保真核对表须逐段对应，不能只给笼统“均已保留”。如运行器要求 `/app/output/result.json`，按同一结构保存。结构检查：
 
 ```bash
-python scripts/validate_rewrite.py /path/to/result.json --expected-count 8
+python scripts/validate_rewrite.py /path/to/result.json --input /path/to/input.json --expected E01,E02,E03 --inventory /path/to/inventory.json
 ```
 
-脚本只检查字段、目标覆盖、重复 ID 和文本非空，不判断科学保真或表达质量。材料缺失时如实给 `部分完成`/`无法判断`，不得伪造 P01 或固定案例成稿。
+脚本检查字段、目标覆盖、原句定位、原句—改后稿摘录映射、核对内容非空及声明哈希/材料状态，不判断科学保真或表达质量。材料缺失时如实给 `部分完成`/`无法判断`，不得伪造 P01 或固定案例成稿，也不以验证器通过掩盖缺项。

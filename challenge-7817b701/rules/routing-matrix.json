@@ -1,5 +1,5 @@
 {
-  "version": "1.0",
+  "version": "2.0",
   "routing_unit": "each deliverable in each turn, not one global switch",
   "precedence": ["current explicit request", "current turn attachments", "resolvable dialogue history"],
   "actions": {
@@ -13,5 +13,11 @@
   },
   "dual_purpose_rule": "faithful and publication deliverables start independently from the same specified source",
   "quoted_advice_is_user_authorization": false,
+  "rhetorical_move_audit": {
+    "schema": "rules/audit-contract.md",
+    "per_group_original_and_revised_required": true,
+    "strategies": ["preserve", "faithful_translate", "remove_unsupported_hedge", "restore_supported_limitation", "recast_move", "reorder", "other_authorized_edit"],
+    "corpus_claim_without_readable_corpus_allowed": false
+  },
   "semantic_router_implemented_by_script": false
 }

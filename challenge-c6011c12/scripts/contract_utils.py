@@ -75,6 +75,15 @@ def _requirements(schema, prefix=""):
                     yield entry, {}
                 elif isinstance(entry, dict) and isinstance(entry.get("path") or entry.get("name"), str):
                     yield entry.get("path") or entry.get("name"), entry
+    # Organizer-local contracts often map result fields directly to
+    # {"type": "path", "required": true, "value": ...} specifications.
+    reserved = {"type", "properties", "required", "fields", "required_fields", "requiredFields", "result", "result_json", "resultJson", "$schema", "$defs", "definitions", "items", "additionalProperties", "title", "description"}
+    for name, child in schema.items():
+        if name in reserved or not isinstance(child, dict):
+            continue
+        if child.get("required") is True and isinstance(child.get("type"), str):
+            path = f"{prefix}.{name}" if prefix else str(name)
+            yield path, child
     # Some contracts wrap the result schema without using JSON-Schema properties.
     for key in ("result", "result_json", "resultJson"):
         child = schema.get(key)

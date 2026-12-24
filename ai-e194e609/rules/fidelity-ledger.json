@@ -1,6 +1,12 @@
 {
-  "version": "1.0",
+  "version": "1.1",
   "scope": "numbered and task-highlighted passages only; unnumbered paragraphs are read-only",
+  "missing_material_policy": "record verified target scope and gaps with 无法判断 or 部分完成; never invent original or replacement text from E IDs or case summaries",
+  "source_mapping": {
+    "required_passage_fields": ["source_locator", "original_text", "replacement_text"],
+    "required_evidence_map_fields": ["original_quote", "replacement_excerpt", "preserved_point"],
+    "exact_substring_rule": "original_quote must occur in original_text and replacement_excerpt in replacement_text"
+  },
   "ledger_fields": [
     "research_status_and_object",
     "facts_units_directions_comparisons",

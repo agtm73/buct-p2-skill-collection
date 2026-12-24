@@ -1,31 +1,45 @@
-# 输出字段约定（本作品的可校验实现）
+# 输出字段约定（v2，对齐公开 common/output-requirements.md）
 
-本约定落实题面公开的七类产物；官方 `common/output-requirements` 未随当前材料提供，若后续官方字段更严格，以官方冻结契约为准并保留迁移记录。五个数据文件均为 JSON 数组，`run-log.json` 为对象，`summary.md` 为 UTF-8 Markdown。
+本约定落实公开七类产物。`terms.json`、`pending.json`、`sources.json`、`evidence.json`、`changes.json` 均为带固定顶层键的 JSON 对象，不再使用 v1 的顶层数组；`run-log.json` 为对象，`summary.md` 为 UTF-8 Markdown。校验器暂时兼容 v1 以复跑旧合成测试，新运行必须使用本版官方包装结构。
 
-## terms.json
+工作审查用的单个 `result.json` 采用 `case_id`、`status`、`input_path`、`artifacts` 四个外层字段；`artifacts` 的键为上述七个文件名，值与独立文件内容相同（`summary.md` 为字符串）。这只是工作封装，不替代正式运行时的七个文件。
 
-每项必需：`term_id`、`zh`、`en`、`subfield`、`definition`、`usage_boundary`、`aliases`（数组）、`evidence_ids`（非空数组）、`collection_status`、`review_status`、`origin_status`。`collection_status` 使用 `collected`；`review_status` 独立记录 `unreviewed`/`reviewed` 等真实状态，不预设评审通过；`origin_status` 使用 `existing`、`supplemented` 或 `new`。
+## terms.json / pending.json
 
-## pending.json
+顶层分别为 `{"library_version": "...", "terms": []}` 与 `{"terms": []}`。每项必需：`term_id`、`zh`、`en`、`subfield`、`definition`、`usage_boundary`、`aliases`（数组）、`evidence_ids`（数组）、`status`、`status_reason`。正式表为 `status=collected`，待补证表为 `status=pending`；待补证的 `status_reason` 必须具体说明缺失证据或冲突，未知表达用空字符串且不得猜译。`review_status`、`origin_status` 可作为附加字段，不能取代官方 `status`。
 
-每项必需：`pending_id`、`zh`、`en`、`reason`、`missing_evidence`、`source_ids`、`evidence_ids`、`next_action`、`status`。无法知道的表达用空字符串并解释，不得填猜测译名。`status` 默认 `pending`。
+每条 `collected` 另需 `concept_audit`，用于保留概念方向和边界核验：
+
+- `direction.zh_to_en`、`direction.en_to_zh`：分别写明中文所指与英文所指，以及反向核对结论；不能只写“字面互译”。`direction.same_referent` 必须为 `true`。
+- `mapping_evidence_ids`：支持中英对应的证据 ID，至少一个，且必须是本条 `evidence_ids` 的子集。
+- `boundary.kind`：`numeric`、`categorical` 或 `not_established`。正式收录不得用 `not_established` 代替边界核验。
+- 数值边界另填 `quantity`、`unit`、`lower`、`upper`、`lower_inclusive`、`upper_inclusive`、`source_evidence_ids`。至少一个端点有值，单位非空，下端点不得大于上端点。孔宽、孔径、孔容、压力等量纲不得混写；区间端点是否包含按来源记录。
+- 类别边界另填 `quantity`、`categories`、`source_evidence_ids`。单位换算不是定义证据；如做规范化，另填 `normalization.original_text`、`original_unit`、`conversion_formula`、`normalized_unit`，同时保留来源原单位，不得凭惯例改变边界。
 
 ## sources.json
 
-每项必需：`source_id`、`literature_id`、`read_status`、`actual_reading_scope`、`concept_status`。`read_status` 为 `read`、`unread`、`missing`、`access_failed`；`concept_status` 为 `corresponding`、`concept_mismatch`、`undetermined`。可选 `title`、`version`、`local_path`、`external_locator`、`sha256`。未知字段省略或置 null 并解释，不虚构书目信息。相同 `literature_id` 的多个入口必须在运行摘要中只计一篇文献。
+顶层为 `{"sources": []}`。每项必需：`source_id`、`work_id`、`language`、`read_status`、`actual_reading_scope`、`excerpts`。`read_status` 为 `read`、`unread`、`missing`、`access_failed`。可选 `title`、`version`、`local_path`、`external_locator`、`sha256`、`concept_status`；未知书目信息省略或置 null，不虚构。
+
+`excerpts` 每项必需 `excerpt_id`、`quote`、`locator`，只保存实际读到的有限逐字原文。同一论文的多个入口保留不同 `source_id`，以相同 `work_id` 归并；来源卡与来源索引不重复计文献。非 `read` 来源不得提供摘录。
 
 ## evidence.json
 
-每项必需：`evidence_id`、`source_id`、`related_ids`、`quote`、`locator`、`reading_scope`、`language`、`supports`。`related_ids` 关联 term/pending ID；`supports` 是定义、中文用法、英文用法、中英对应或边界等说明。引文必须逐字短引且可在该来源定位；非 `read` 来源不得挂接证据。
+顶层为 `{"evidence": []}`。每项必需：`evidence_id`、`term_id`、`source_id`、`excerpt_id`、`quote`、`locator`、`support_type`、`concept_note`。`term_id` 可关联正式或待补证条目，条目也必须反向列出该 `evidence_id`。
+
+`support_type` 只能为 `term_usage`、`definition`、`bilingual_mapping`。正式条目三类证据均须覆盖；中文和英文分别来自不同材料时，`concept_note` 说明桥接关系。`quote` 与 `locator` 必须和对应来源的 `excerpt_id` 完全一致；提供 `--input` 且来源索引可读时，还须与该索引中的有限摘录一致。编者转述只能写入 `concept_note`，不能放入 `quote`。
 
 ## changes.json
 
-每项必需：`change_id`、`target_id`、`change_type`、`before`、`after`、`reason`、`evidence_ids`、`status`。合并另加 `merged_into`；未执行请求用 `status` 和 `reason` 说明，旧值不得被抹除。
+顶层为 `{"changes": []}`；C02 建新表可为空。每项必需：`change_id`、`target_id`、`change_type`、`before`、`after`、`reason`、`evidence_ids`、`status`、`actor`。`actor` 为 `agent` 或 `human`；人工修订另保留自动原始输出到 `raw/`。
+
+逐处修改必须另填 `field`，`before`/`after` 保存该字段的真实旧值和新值，文本修改就是原句与改后句，不得只写“已优化”。`status=applied` 的 `modify` 要求前后值不同。合并另填 `merged_into`，保留旧 ID 去向与别名；转待补证不得静默删旧值。C03 每项公开请求必须由至少一条带相同 `request_id` 的记录响应，包括未执行/无需修改；未执行时用 `status` 和 `reason` 说明。提供旧表时，校验器会核对修改的 `before` 与旧表字段，并核对仍存续条目的 `after` 与新表字段。
 
 ## run-log.json
 
-必需：`case_id`、`run_status`（`completed`/`partial`/`not_run`/`failed`）、`input_path`、`executed_at`、`network`、`tools`、`actual_steps`、`unfinished`。未执行时 `executed_at` 为 null，工具与实际步骤为空数组，并在 `unfinished` 说明材料缺口。未知模型或随机设置如实记 null/unknown，不补造。
+必需：`case_id`、`run_status`（`completed`/`partial`/`not_run`/`failed`）、`input_path`、`model`、`tools`、`mode`、`network`、`started_at`、`ended_at`、`human_revision`、`actual_steps`、`unfinished`、`known_limitations`、`material_audit`。模型未暴露的版本记 `unknown`，不补造参数。
+
+`material_audit` 逐项含 `path`、`read_status`，路径与 input 中声明的相对路径一致，可附 `error`。任务声明的 `source_index`、`existing_library`、`evidence_file`、`change_requests`、`instructions`、`output_requirements`（非 null）均须审计。缺失材料不得记为已读；存在但未读记 `unread`。`not_run` 不得含正式术语、证据或变更，`completed` 不得仍有未读的必需材料。
 
 ## summary.md
 
-至少写明案例、实际完成范围、正式/待补证数量、独立文献计数方式、来源读取限制、结构检查结果和未完成事项。合成样例必须与真实公开运行分开。
+至少写明案例、实际完成范围、正式/待补证数量、独立文献计数方式、来源读取限制、关键逐处修订、结构检查结果和未完成事项。材料缺失导致未运行时明确写“未形成术语成果”，不能用空表冒充完成。合成样例与真实公开运行分开；结构检查通过不等于学术核验通过。

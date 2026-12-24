@@ -4,8 +4,8 @@
 
 # 好作品
 
-`SKILL.md` 规定先读真实案例与 `output_contract`、核验输入路径和哈希，再冻结科学清单、建立资产/样式单一事实源、调用真实工具、逐轮打开图稿验收、按契约交付。`templates/asset_map.json` 固定来源、对象、图稿和数量关系；`templates/style_config.json` 固定语义色、文字角色和对象画法；`templates/review.json` 分开记录工具证据与八项目检。`scripts/check_run.py` 检查映射来源哈希、对象数量、方向、节点数、样式结构、产物文件头、结果必填字段及正式模式下的工具/目检记录；`contract_utils.py` 提供通用契约和文件检查；`check_package.py` 检查文本包合法性。新案例只需替换运行时配置，不需修改流程。
+`SKILL.md` 规定先读真实案例与 `output_contract`、核验输入路径和哈希，再冻结科学清单、建立资产/样式单一事实源、调用真实工具、逐轮打开图稿验收、按契约交付，并设置 900 秒预算、180 秒收尾预留和单图两轮上限。`templates/asset_map.json` 固定来源、对象、图稿和数量关系；`templates/style_config.json` 固定语义色、文字角色和对象画法；`templates/review.json` 分开记录工具证据与八项目检。`scripts/check_run.py` 检查映射来源哈希、对象数量、方向、节点数、样式结构、产物文件头、结果必填字段及正式模式下的工具/目检记录，并对无效部分配置返回结构化错误；`contract_utils.py` 提供通用契约和文件检查；`partial_delivery.py` 在无图像工具时写诚实部分结果而不创建图稿或覆盖真实工作；`check_package.py` 检查文本包合法性。新案例只需替换运行时配置，不需修改流程。
 
 # 好效果
 
-本次仅使用明确标注的自备合成案例做配置、路径、哈希、数量、样式和结果契约的结构测试，并使用包校验器检查文件类型、YAML 入口、GitHub 两行格式、数量及大小。没有下载或认证公开样例，没有运行官方 Harbor 案例，也没有调用生图模型制作质量样图，因此不声称官方验证、视觉提升或基准分数。脚本不能识别科学内容是否真正正确，也不能证明目检记录真实；低质量参考图、工具不支持多参考输入、字体缺字和可编辑 SVG 要求仍可能导致部分完成。详细命令与结果见本任务 `work/IMPLEMENTATION.md` 和结构验证报告。
+已运行原合成结构测试：正例通过、对象数量负例被拒绝、无真实工具/目检的正式模式被拒绝、文本包检查通过。新增合成缺工具测试实际写入契约快照和 `partial` 结果，确认图稿字段为 `null`、未创建图文件、工具轨迹为空，正式检查仍拒绝完成；无效资产映射返回结构化错误而非 traceback。另对下载的 4 个公开 `input_manifest.json` 做了 JSON、大小和 SHA-256 检查，全部匹配；公开导出没有其引用的 SVG、样式、完整 case 或 output_contract，故未运行官方生图或视觉验收。没有运行官方 Harbor、没有调用生图模型制作质量样图、没有提交或推送，不声称线上恢复、视觉提升或基准分数。详细证据见 `work/FAILURE_REVIEW.md`、`public_manifest_validation.json` 和 `partial_fallback_validation.json`。

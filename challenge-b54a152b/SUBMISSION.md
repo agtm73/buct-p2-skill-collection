@@ -4,8 +4,8 @@
 
 # 好作品
 
-`SKILL.md` 以内部“主张—来源”账本串联来源分类、起草、限定句回读和发现保真核对；`rules/claim-source-rules.json` 固定各类提纲信息的可用方式；`templates/internal-review.md` 是不随正文交付的人工/Agent 复核清单。设计把待核实问题、真实限制和未来建议分开，并把无据退让预防放在起草前，而非成稿后机械删词。新案例只需替换研究记录、提纲和文体配置，不依赖固定答案、外部包或凭证。
+`SKILL.md` 先按 `input.json/material_base` 核验全部材料，再以内部“主张—来源”账本串联来源分类、起草、限定句回读和发现保真核对；`rules/claim-source-rules.json` 固定各类提纲信息的可用方式、材料门槛和内部记录字段；`templates/internal-review.md` 提供不随正文交付的 `review-matrix` 与 `revision-plan`，把原句、改后稿、理由和证据定位连起来，无实际修订时保留空数组。设计把待核实问题、真实限制和未来建议分开，并把无据退让预防放在起草前，而非成稿后机械删词。公共主响应保持自然正文，不把调试字段冒充固定官方 JSON。新案例只需替换研究记录、提纲和文体配置，不依赖固定答案、外部包或凭证。
 
 # 好效果
 
-本题明确 M02 由平台在 C01—C03 评测时采集，选手不预交固定案例答案或运行包，因此本包没有预制三案正文。当前未提供公开案例材料，也未运行官方 A/B。`work/` 仅用一个明确标注的合成提纲做静态流程验证，检查待核实问题未变成缺陷、真实设计边界得到保留、正文没有来源表；另做了规则文件和 frontmatter 的结构测试。未测量 R/V/S、词数改善、A/B 增益或跨领域稳定性，不能据此声称官方案例通过。
+原合成静态测试已通过，检查待核实问题未变成缺陷、真实设计边界保留、正文无来源表，以及规则和 frontmatter 结构。已下载并校验公开 C01—C03 input 和公共要求，5/5 资源大小与 SHA-256 匹配；按当前 Skill 逐案解析并检查 materials，发现每案的 evidence.json、evidence.md、outline.md 均未随公开导出提供。三案已实际写入 `work/public_outputs/<case>/result.json`：均为 `failed`、`result=null`，review-matrix 只记录三条材料缺失，revision-plan、原句改后稿和研究证据映射为空，执行器独立字段为 `null`。没有从任务摘要生成正文，没有联网，没有伪造修订或词数，也没有运行官方 Harbor/A/B 或测量 R/V/S；这不代表官方案例完成或线上 evaluation_error 已恢复。证据见 `work/PUBLIC_CASE_REVIEW.md`。

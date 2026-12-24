@@ -71,7 +71,13 @@ description: Identify the current action, source object, version, purpose, and a
 - 是否只在该澄清时澄清，其余轮次直接完成；
 - 主响应是否只有自然任务所需内容，没有路由表、自评或加载声明。
 
-若执行器要求 `/app/output/result.json`，使用 `case_id`、`result`、`evidence`、`status`、`uncertainties` 五个外层字段；`result` 保存本轮真实主交付，不能为字段完整而添加正文没有的编辑内容。没有独立 `decision/action/reason` 通道时保持缺省/null，不伪造。`scripts/check_envelope.py` 只检查外层结构，不判断路由或保真是否正确。
+### Rhetorical Moves 逐组审计（仅机器证据，不混入自然主响应）
+
+编辑、起草或翻译时，按原文实际论证功能分组，不机械套固定模板。每组在 `evidence.turn_audits[].deliverables[].rhetorical_moves` 保存 `original_text`、`move_before`、`move_after`、`revised_text`、`strategy`、`strategy_reason`、`evidence_refs` 与 `corpus_basis`。策略须逐组选择：`preserve`（功能与命题均保留）、`faithful_translate`（只转换语言）、`remove_unsupported_hedge`（研究记录不支持该退让）、`restore_supported_limitation`（恢复有来源限制）、`recast_move`/`reorder`（授权内调整论证功能或顺序）、`other_authorized_edit`（明确说明授权和理由）。不得只给整段改稿而没有原句—改后句对应；无需改动的组也标 `preserve` 及理由。
+
+Rhetorical Move 是文本功能判断，不自动等于事实证据。公开材料未提供修辞语料库时，`corpus_basis.status` 必须为 `not_provided`，`references` 为空，并说明策略只依据当前任务、源文功能与给定研究记录；不得虚构论文、DOI、 corpus 频率或“符合某语料库”的结论。只有实际提供并读取可定位语料时才可记 `task_material_only` 或 `external_corpus_verified`，且逐项给出来源和位置。字段与可自动检查规则见 `rules/audit-contract.md`。
+
+若执行器要求 `/app/output/result.json`，使用 `case_id`、`result`、`evidence`、`status`、`uncertainties` 五个外层字段；`result` 保存逐轮真实主交付，审计放入 `evidence`，不能为字段完整而添加正文没有的编辑内容。没有独立 `decision/action/reason` 通道时保持缺省/null，不伪造。运行 `python scripts/check_envelope.py /path/to/result.json --input /path/to/input.json` 可额外核对声明材料、逐轮/逐交付件审计、原句来源和 Moves 字段；它仍不能替代语义保真与授权判断。
 
 ## 异常
 

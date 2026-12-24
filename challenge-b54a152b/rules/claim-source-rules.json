@@ -1,5 +1,5 @@
 {
-  "version": "1.0",
+  "version": "1.1",
   "purpose": "Internal semantic checklist for drafting; not a lexical detector or scoring model.",
   "categories": {
     "reported_finding": {
@@ -38,6 +38,19 @@
       "action": "use only for interpretation within the supplied evidence"
     }
   },
+  "material_gate": {
+    "resolve_relative_to": "the current input.json directory when material_base declares a relative base",
+    "required_before_drafting": ["exists", "non_empty", "readable", "actually_read"],
+    "task_summary_is_evidence": false,
+    "when_required_materials_are_missing": {"status": "failed", "result": null, "invent_discussion": false}
+  },
+  "internal_artifacts": {
+    "review_matrix_required_fields": ["review_id", "original_claim_or_sentence", "source_path", "source_locator", "source_category", "risk_or_function", "decision", "draft_sentence_id", "status"],
+    "revision_plan_required_fields": ["revision_id", "original_sentence", "revised_sentence", "reason", "evidence_review_ids", "applied_in_final", "preserved_boundaries"],
+    "empty_when_no_actual_revision": true,
+    "fabricate_original_or_revised_sentence": false,
+    "excluded_from_natural_response": true
+  },
   "automated_semantic_judgment": false,
-  "delivery": "discussion body only; internal ledger and checklist excluded"
+  "delivery": "discussion body only; internal ledger, review matrix, revision plan and checklist excluded"
 }

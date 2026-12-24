@@ -51,13 +51,15 @@ description: Build, audit, and maintain traceable Chinese-English scientific ter
 
 分别核对：概念是否同一、词性/层级是否一致、中英文是否指同一测量或对象、定义是否由引文支持、适用范围和易混概念是否明确。英文和中文分别出现在不同来源时，需要足够的桥接证据；仅凭字面互译不能确认专业对应。
 
-只有定义、中英表达和基本使用边界均有可回查依据时才标 `collection_status: "collected"`。评审状态另存 `review_status`，不得把整理者收录写成评审已通过。其余条目写入 `pending.json`，给出具体原因、已有证据、缺口和下一步动作。
+每条正式术语在 `concept_audit.direction` 分别记录 ZH→EN 与 EN→ZH 的所指核对，避免把“孔宽/孔径”“吸附量/孔容”等不同量仅因字面相近而合并。数值边界必须记录量名、原单位、上下端点及开闭区间；孔宽与孔径不可擅自互换，体积、质量、摩尔和相对压力等单位/量纲不可混写。换算只改变表示，不能成为定义或边界的证据；保留原值、原单位和换算式。来源采用特定分类惯例时注明其适用范围，不把一种惯例无条件推广到所有材料。
+
+只有定义、术语用法、中英对应和基本使用边界均有可回查依据时才标 `status: "collected"`，并覆盖 `term_usage`、`definition`、`bilingual_mapping` 三类证据。评审状态可另存 `review_status`，不得把整理者收录写成评审已通过。其余条目写入 `pending.json`，给出具体原因、已有证据、缺口和下一步动作。
 
 ### 5. 归并重复与维护版本
 
 只有概念相同且语境证据支持时才合并。保留一个稳定主 ID，在 `changes.json` 记录被合并 ID、去向、修改前后值、理由和证据。别名进入 `aliases`，不要静默删除旧词形。概念不同但词形相近者不得合并。
 
-C03 逐条响应公开变更请求；访问失败时保留旧条目并标待补证。`before`/`after` 使用真实旧值和新值，无法修改时也要记录请求处理状态和原因。
+C03 逐条响应公开变更请求，每条 `request_id` 至少有一条处理记录；访问失败时保留旧条目并标待补证。逐处修改填写 `field`，`before`/`after` 使用真实旧值和新值；文本字段必须是可逐句对照的原句和改后稿，不得用“已优化”代替。无法修改或核对后无需修改时也要记录请求处理状态、真实原值和原因。
 
 ### 6. 输出并回查
 
@@ -73,13 +75,15 @@ C03 逐条响应公开变更请求；访问失败时保留旧条目并标待补�
 | `run-log.json` | 输入、环境、工具、实际步骤、未完成项和运行状态 |
 | `summary.md` | 实际范围、数量、限制、待办；不得把结构通过写成学术通过 |
 
-字段约定见 `rules/output-contract.md`，空结构见 `templates/`。运行后执行：
+字段约定见 `rules/output-contract.md`，空结构见 `templates/`。五个数据文件采用公开契约的顶层对象包装，不再使用 v1 顶层数组。运行后执行：
 
 ```bash
-python scripts/validate_library.py /path/to/case-output
+python scripts/validate_library.py /path/to/case-output --input /path/to/input.json
+# 工作审查的单一封装也可直接检查：
+python scripts/validate_library.py /path/to/result.json --input /path/to/input.json
 ```
 
-校验器只检查 JSON 可解析性、必需字段、ID 唯一性、关联和若干状态一致性。警告或错误必须如实保留；校验通过不代表术语概念正确。
+校验器检查 JSON 可解析性、官方字段、ID 唯一性、双向证据关联、来源摘录一致性、声明材料状态、数值边界结构及可自动核对的逐处前后值。引文是否足以支撑学术概念、译名是否符合领域习惯仍需 Agent/人工判断。警告或错误必须如实保留；校验通过不代表术语概念正确。
 
 ## 异常与停止规则
 

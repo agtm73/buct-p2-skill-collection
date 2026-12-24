@@ -2,9 +2,15 @@
   "case_id": "UNSET",
   "run_status": "not_run",
   "input_path": null,
-  "executed_at": null,
-  "network": "not_used",
+  "model": {"name": "unknown", "version": "unknown"},
   "tools": [],
+  "mode": "unknown",
+  "network": "not_used",
+  "started_at": null,
+  "ended_at": null,
+  "human_revision": "none",
   "actual_steps": [],
-  "unfinished": "Template only; no public case materials have been read or run."
+  "unfinished": ["Template only; no public case materials have been read or run."],
+  "known_limitations": ["No scholarly verification has been performed."],
+  "material_audit": []
 }

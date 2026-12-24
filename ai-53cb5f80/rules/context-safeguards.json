@@ -1,6 +1,8 @@
 {
-  "version": "1.0",
-  "candidate_policy": "judge exactly the supplied candidate IDs; never add or rewrite candidates",
+  "version": "1.1",
+  "candidate_policy": "judge exactly the supplied candidate IDs; one candidate_groups id yields one judgment for all its members; never add or rewrite candidates",
+  "missing_material_policy": "record verified IDs and gaps with 无法判断 or 部分完成; never infer a binary verdict from anchors, expected counts or genre", 
+  "evidence_roles": ["candidate", "context", "design"],
   "verdicts": ["应修改", "应保留"],
   "protected_functions": [
     "formal definition and terminology distinction",
