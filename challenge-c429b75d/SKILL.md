@@ -28,6 +28,8 @@ Agent 只需在命令结束后读取 `/app/output/result.json` 并做必要核�
 - `diagnostics.json`：真实标定方法、覆盖率、颜色距离、采样厚度和 y 不确定度；
 - `result.json`：实际状态、行数、系列数、契约路径和缺失清单。
 
+随包 `example/data.csv` 与 `example/figure.svg` 是同一合成双系列输入的真实输出，用于检查 CSV 点列、系列名称/颜色与 SVG 原生文字、矢量路径的一致性；不得删除或用不相关图替代。
+
 只有全部必要检查通过时状态才是 `complete`。受控输入、执行或契约失败会写 `failed`/`partial` 及 `errors`、`missing_files`、`missing_required_paths`，不会用伪造图或数据补齐；非零状态应如实报告。没有 `/input/case.json` 时入口打印用法并非零退出。不得只返回脚本用法或文字建议。
 
 ## 执行步骤

@@ -20,7 +20,7 @@ python -X utf8 run_case.py
 
 # 好效果
 
-公开文渊数据未认证下载，因此只做了明确标注的 Matplotlib 合成位图验证，未声称验证官方示例。测试命令为 `python -X utf8 work/test_s05.py`，结果存于 `work/validation.json`。
+公开文渊包已下载，但其中只有环境 manifest，没有图片或 `meta.json` 案例，因此未声称验证官方示例。`example/data.csv` 与 `example/figure.svg` 来自明确标注的 Matplotlib 合成双系列线性图，由最终 `digitize.py` 真实生成并随包提供；二者使用同一批估读点，SVG 含原生文字和矢量曲线、不含嵌入位图。测试命令为 `python -X utf8 work/test_s05.py`，结果存于 `work/validation.json`。
 
 - 线性双系列折线，自动轴脊检测：alpha/beta 分别提取 735/777 点，y RMSE 分别为 0.004984/0.003173；约 0.35 秒。
 - 对数纵轴双系列折线，显式绘图框和顶层字段别名：各提取 777 点，log10(y) RMSE 分别为 0.004433/0.002738；约 0.29 秒。

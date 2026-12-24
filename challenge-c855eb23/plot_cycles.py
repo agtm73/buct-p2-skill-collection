@@ -72,18 +72,28 @@ def direction(step, current):
 def choose_columns(columns):
     columns = list(columns)
     cycle = find_column(columns,
-        {"cycleid", "cycleindex", "cyclenumber", "cycle", "循环号", "循环", "圈号"},
+        {"cycleid", "cycleindex", "cycleidx", "cyclenumber", "cycleno", "cycle", "循环号", "循环编号", "循环", "圈号", "圈次"},
         ("cycle",))
     if cycle is None:
+        cycle = find_column(columns, tokens=("cyc",))
+    if cycle is None:
         cycle = find_column(columns, tokens=("循环",))
-    step = find_column(columns, {"steptype", "step", "工步状态", "工步", "工步类型"},
+    step = find_column(columns, {"steptype", "stepstatus", "stepname", "stepmode", "step", "工步状态", "工步", "工步类型", "工步名称"},
                        ("step",))
-    current = find_column(columns, {"current", "电流"}, ("current",))
+    if step is None:
+        step = find_column(columns, tokens=("工步",))
+    current = find_column(columns, {"current", "currentma", "currenta", "电流"}, ("current",))
+    if current is None:
+        current = find_column(columns, tokens=("curr",))
     if current is None:
         current = find_column(columns, tokens=("电流",))
-    voltage = find_column(columns, {"voltage", "电压"}, ("voltage",))
+    voltage = find_column(columns, {"voltage", "voltagev", "vol", "volv", "volts", "电压", "电位"}, ("volt",))
+    if voltage is None:
+        voltage = find_column(columns, tokens=("vol",))
     if voltage is None:
         voltage = find_column(columns, tokens=("电压",))
+    if voltage is None:
+        voltage = find_column(columns, tokens=("电位",))
     charge_cap = discharge_cap = None
     for col in columns:
         key = norm(col)
