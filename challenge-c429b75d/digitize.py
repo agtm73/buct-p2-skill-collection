@@ -44,11 +44,17 @@ def numeric(value: Any) -> float | None:
 
 
 def axis_raw(meta: dict, axis: str) -> dict:
+    # Accept both top-level x_axis/y_axis records and an axes:{x:..., y:...} container.
+    # Explicit top-level records take precedence when both are present.
+    raw = {}
+    axes = meta.get("axes")
+    if isinstance(axes, dict):
+        nested = first(axes, (axis, f"{axis}_axis", f"{axis}axis"), {})
+        if isinstance(nested, dict):
+            raw = dict(nested)
     candidates = first(meta, (f"{axis}_axis", f"{axis}axis", f"axis_{axis}"), {})
     if isinstance(candidates, dict):
-        raw = dict(candidates)
-    else:
-        raw = {}
+        raw = {**raw, **dict(candidates)}
     # Some schemas use x/y as axis objects; numeric x/y values are not axis objects.
     short = meta.get(axis)
     if isinstance(short, dict):
@@ -283,8 +289,12 @@ class Axis:
 
 def parse_color(value: Any) -> tuple[tuple[int, int, int], str]:
     if isinstance(value, (list, tuple)) and len(value) >= 3:
-        values = [float(v) for v in value[:3]]
-        if all(0.0 <= v <= 1.0 for v in values):
+        channels = list(value[:3])
+        values = [float(v) for v in channels]
+        # JSON integer triplets are conventional 8-bit RGB, including [0, 0, 1].
+        # Only floating-point triplets use the normalized 0..1 convention.
+        normalized = any(isinstance(v, float) and not isinstance(v, bool) for v in channels)
+        if normalized and all(0.0 <= v <= 1.0 for v in values):
             values = [v * 255.0 for v in values]
         rgb = tuple(int(np.clip(round(v), 0, 255)) for v in values)
         return rgb, "#%02x%02x%02x" % rgb

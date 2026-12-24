@@ -40,6 +40,10 @@ def number(value):
         return float("nan")
 
 
+def missing_identifier(value):
+    return str(value).strip().casefold() in ("", "na", "nan", "none")
+
+
 def beta_continued_fraction(a, b, x):
     # Lentz evaluation used by the regularized incomplete beta function.
     qab, qap, qam = a + b, a + 1.0, a - 1.0
@@ -133,7 +137,7 @@ def aggregate(rows, fieldnames, design):
         group = str(row[columns["group"]]).strip()
         unit = str(row[columns["unit"]]).strip()
         value = number(row[columns["value"]])
-        if group not in groups or unit.lower() in ("", "nan", "none") or not math.isfinite(value):
+        if group not in groups or missing_identifier(unit) or not math.isfinite(value):
             continue
         if scale == "log" and value <= 0:
             nonpositive += 1

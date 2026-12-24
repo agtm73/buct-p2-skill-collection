@@ -130,8 +130,18 @@ def finite_xy(voltage, capacity, v_factor, c_factor, mass_g):
 def build_half(group, which, cols, mass_g):
     dual_col = cols["charge_capacity"] if which == "charge" else cols["discharge_capacity"]
     if dual_col is not None:
-        return finite_xy([row[cols["voltage"]] for row in group],
-                         [row[dual_col] for row in group],
+        # Per-cycle cumulative dual columns commonly carry their last value through
+        # rests and the opposite phase. Only same-phase rows belong to this curve.
+        selected_rows = []
+        for row in group:
+            step = row[cols["step"]] if cols["step"] else None
+            current = number(row[cols["current"]]) if cols["current"] else None
+            if direction(step, current) == which:
+                selected_rows.append(row)
+        if not selected_rows:
+            return None
+        return finite_xy([row[cols["voltage"]] for row in selected_rows],
+                         [row[dual_col] for row in selected_rows],
                          voltage_factor(cols["voltage"]), capacity_factor(dual_col), mass_g)
     if cols["capacity"] is None:
         return None

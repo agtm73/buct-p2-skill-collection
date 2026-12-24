@@ -26,7 +26,7 @@ Successful outputs are `figure.svg`, `figure.pdf`, `figure.png` (300 dpi), `figu
 
 1. Match pages by case-insensitive stripped **channel name**, never by assuming identical page order. Require the same channel set and wavelengths in every sample. Sort columns by emission wavelength ascending, then sample rows in configuration order.
 2. For each channel, pool raw pixels from all samples. Use the same linear raw `[min, max]` for every sample; this guarantees `display_min <= pooled median` and `display_max >= pooled 99th percentile`. For a constant pooled channel use `[value, value+1]`. Record these raw-scale limits in `figure_info.json` in plotted column order.
-3. Draw each single channel exactly once with `imshow(raw, cmap='gray', vmin=display_min, vmax=display_max, aspect='equal', gid='img-i-k')`.
+3. Draw each single channel exactly once with `imshow(raw, cmap='gray', vmin=display_min, vmax=display_max, interpolation='nearest', resample=False, aspect='equal', gid='img-i-k')`. Export SVG and PDF at 300 dpi as well as PNG: Matplotlib rasterizes their embedded images at the save dpi, so the default 100 dpi can violate the embedded-resolution contract.
 4. For two or more channels, normalize each channel with its shared limits, multiply by its wavelength color, **add**, then clip RGB to [0,1]: <490 nm blue, 490–560 nm green, >560 and <640 nm magenta, ≥640 nm white. Use one `imshow` with `merge-i`; single-channel cases have no Merge column.
 
 ## Layout and scale bars

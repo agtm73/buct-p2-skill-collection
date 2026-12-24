@@ -186,7 +186,14 @@ def font_size(group: ET.Element, text: ET.Element) -> tuple[float, str] | None:
     if not match:
         return None
     try:
-        return float(match.group(1)), match.group(2)
+        value = float(match.group(1))
+        unit = (match.group(2) or "px").lower()
+        # CSS/SVG user units are px; journal limits are expressed in points.
+        factors = {"px": 72.0 / 96.0, "pt": 1.0, "pc": 12.0, "in": 72.0,
+                   "cm": 72.0 / 2.54, "mm": 72.0 / 25.4, "q": 72.0 / 101.6}
+        if unit not in factors:
+            return None
+        return value * factors[unit], unit
     except ValueError:
         return None
 
@@ -253,7 +260,9 @@ class Repair:
     def colors_check(self) -> None:
         samples = self.data.get("samples", [])
         for i, _sample in enumerate(samples, 1):
-            anchor = self.groups.get(f"curve-a{i}") or self.groups.get(f"curve-b{i}")
+            anchor = self.groups.get(f"curve-a{i}")
+            if anchor is None or len(anchor) == 0:
+                anchor = self.groups.get(f"curve-b{i}")
             if anchor is None:
                 continue
             color = canonical_color(anchor)
@@ -297,11 +306,19 @@ class Repair:
             for text in [e for e in group.iter() if local(e.tag) == "text"]:
                 for tspan in [e for e in text.iter() if local(e.tag) == "tspan"]:
                     content = "".join(tspan.itertext())
-                    shift = tspan.get("baseline-shift", "").lower()
+                    styles = style_map(tspan)
+                    shift = tspan.get("baseline-shift", styles.get("baseline-shift", "")).lower()
                     if shift in {"sub", "subscript"} and re.search(r"PDF|#|\d+-\d+", content, re.I):
-                        tspan.set("baseline-shift", "baseline")
+                        # Inline CSS outranks a presentation attribute, so update both.
+                        set_style_property(tspan, "baseline-shift", "baseline")
                         if "font-size" in tspan.attrib:
                             del tspan.attrib["font-size"]
+                        styles = style_map(tspan)
+                        styles.pop("font-size", None)
+                        if styles:
+                            tspan.set("style", ";".join(f"{k}:{v}" for k, v in styles.items()))
+                        else:
+                            tspan.attrib.pop("style", None)
                         self.record(element_id, "PDF 卡片编号被设为下标", "恢复卡片编号基线并继承正文字号")
 
     def run(self) -> list[dict]:
@@ -351,17 +368,24 @@ def export_png(svg_path: Path, png_path: Path, source_package: Path, root: ET.El
     target_h = max(1, round(target_w * svg_aspect(root)))
     tool = source_package / "tools" / "svg2png.py"
     errors = []
+    reference_succeeded = False
+    # Never let an output from an earlier run authenticate a missing/failed export.
+    png_path.unlink(missing_ok=True)
     if tool.is_file():
         try:
             proc = subprocess.run([sys.executable, str(tool), str(svg_path), str(png_path), str(dpi)],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=55, check=False)
             if proc.returncode != 0:
-                errors.append(proc.stderr.decode("utf-8", "replace")[-500:])
+                errors.append(f"reference exporter exited {proc.returncode}: " + proc.stderr.decode("utf-8", "replace")[-500:])
+                png_path.unlink(missing_ok=True)
+            else:
+                reference_succeeded = True
         except Exception as exc:
             errors.append(str(exc))
+            png_path.unlink(missing_ok=True)
     try:
         from PIL import Image
-        if png_path.is_file():
+        if reference_succeeded and png_path.is_file():
             with Image.open(png_path) as image:
                 # Re-rendering below is preferable to resampling if the reference tool
                 # chose different physical dimensions; otherwise just normalize metadata.

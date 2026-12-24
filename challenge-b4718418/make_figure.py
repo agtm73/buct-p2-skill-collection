@@ -265,7 +265,7 @@ def run(input_dir, out):
             normalized.append(norm_image)
             ax = fig.add_subplot(grid[i - 1, k - 1])
             ax.imshow(raw, cmap="gray", vmin=low, vmax=high, interpolation="nearest",
-                      aspect="equal", gid=f"img-{i}-{k}")
+                      resample=False, aspect="equal", gid=f"img-{i}-{k}")
             ax.set_xticks([])
             ax.set_yticks([])
             if i == 1:
@@ -293,7 +293,7 @@ def run(input_dir, out):
                 rgb += values[..., None] * pseudocolor(channel["wavelength_nm"])
             rgb = np.clip(rgb, 0, 1)
             ax = fig.add_subplot(grid[i - 1, ncols - 1])
-            ax.imshow(rgb, interpolation="nearest", aspect="equal", gid=f"merge-{i}")
+            ax.imshow(rgb, interpolation="nearest", resample=False, aspect="equal", gid=f"merge-{i}")
             ax.set_xticks([])
             ax.set_yticks([])
             if i == 1:
@@ -301,8 +301,10 @@ def run(input_dir, out):
                 ax.title.set_gid("chlabel-merge")
         info["samples"].append({"name": sample["name"], "pixel_size_um": sample["pixel_size_um"],
                                 "bit_depth": sample["bit_depth"], "channels": info_channels})
-    fig.savefig(out / "figure.svg")
-    fig.savefig(out / "figure.pdf")
+    # SVG/PDF otherwise rasterize embedded images at the figure's default dpi,
+    # which can violate the required min(source width, 300-dpi panel width).
+    fig.savefig(out / "figure.svg", dpi=300)
+    fig.savefig(out / "figure.pdf", dpi=300)
     fig.savefig(out / "figure.png", dpi=300)
     plt.close(fig)
     write_json(out / "figure_info.json", info)
