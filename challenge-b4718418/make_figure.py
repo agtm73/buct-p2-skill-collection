@@ -10,7 +10,10 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.transforms as mtransforms
 import numpy as np
+from matplotlib.font_manager import FontProperties
+from matplotlib.textpath import TextPath
 from PIL import Image
 
 plt.rcParams.update({"font.family": "Arial", "font.size": 7,
@@ -33,11 +36,22 @@ def local(tag):
     return tag.rsplit("}", 1)[-1]
 
 
+def repair_mojibake(text):
+    """Undo a latin-1 mis-decode of UTF-8 bytes (e.g. 'Âµm' -> 'µm'); keep text otherwise."""
+    text = str(text)
+    if any(ch in text for ch in "ÂÃÎ"):
+        try:
+            return text.encode("latin-1").decode("utf-8")
+        except UnicodeError:
+            return text
+    return text
+
+
 def pixel_um(value, unit):
     number = float(value)
     if not math.isfinite(number) or number <= 0:
         raise ValueError("PhysicalSizeX must be finite and positive")
-    unit = str(unit or "µm").strip().lower().replace("μ", "µ")
+    unit = repair_mojibake(unit or "µm").strip().lower().replace("μ", "µ")
     if unit in ("µm", "um", "micrometer", "micrometre"):
         return number
     if unit in ("nm", "nanometer", "nanometre"):
@@ -105,6 +119,8 @@ def read_sample(sample, input_dir):
         description = image.tag_v2.get(270) if hasattr(image, "tag_v2") else None
         if isinstance(description, bytes):
             description = description.decode("utf-8", errors="replace")
+        # ASCII tags may be NUL-terminated and may be returned latin-1 decoded.
+        description = repair_mojibake(str(description or "")).rstrip("\x00").strip()
         for index in range(getattr(image, "n_frames", 1)):
             image.seek(index)
             array = np.asarray(image).copy()
@@ -113,9 +129,9 @@ def read_sample(sample, input_dir):
             pages.append(array)
     metadata = None
     errors = []
-    if description and "<" in str(description):
+    if description and "<" in description:
         try:
-            metadata = parse_ome(str(description))
+            metadata = parse_ome(description)
         except Exception as exc:
             errors.append(f"OME-XML: {exc}")
     if metadata is None:
@@ -199,6 +215,42 @@ def write_json(path, value):
                     encoding="utf-8")
 
 
+def text_width_pt(text, fontsize=7):
+    """Rendered width of `text` in points for Arial at `fontsize` (SVG uses the same font)."""
+    try:
+        extents = TextPath((0, 0), str(text), size=fontsize,
+                           prop=FontProperties(family="Arial")).get_extents()
+        return float(extents.width)
+    except Exception:
+        return 0.5 * fontsize * len(str(text))
+
+
+def keep_scale_labels_in_images(fig, labels, margin_pt=1.0):
+    """After a first draw, move each scale label so its measured box lies inside its image
+    (horizontally clamped to the image edges, vertically above the bar).  A label wider than
+    its image is centred; one taller than an extremely flat image is centred on it."""
+    fig.canvas.draw()
+    dpi = fig.dpi
+    renderer = fig.canvas.get_renderer()
+    margin = margin_pt / 72 * dpi
+    for text, ax in labels:
+        image_box = ax.images[0].get_window_extent(renderer)
+        box = text.get_window_extent(renderer)
+        x_lo, x_hi = image_box.x0 + margin, image_box.x1 - margin
+        if box.width <= x_hi - x_lo:
+            dx = (x_lo - box.x0) if box.x0 < x_lo else ((x_hi - box.x1) if box.x1 > x_hi else 0.0)
+        else:
+            dx = (image_box.x0 + image_box.x1) / 2 - (box.x0 + box.x1) / 2
+        data_per_px = (ax.get_xlim()[1] - ax.get_xlim()[0]) / image_box.width
+        x, y = text.get_position()
+        text.set_position((x + dx * data_per_px, y))
+        if box.height > image_box.height:
+            text.set_position((x + dx * data_per_px, 0.5))
+            text.set_va("center")
+        elif box.y1 > image_box.y1 - margin:
+            text.set_position((x + dx * data_per_px, y - (box.y1 - (image_box.y1 - margin)) / image_box.height))
+
+
 def failure_artifacts(out, message):
     fig = plt.figure(figsize=(8.3 / 2.54, 6.5 / 2.54))
     fig.text(0.05, 0.9, "Fluorescence figure not generated", fontsize=8, weight="bold")
@@ -247,12 +299,22 @@ def run(input_dir, out):
     panel_width = width_in * 0.86 / ncols
     heights = [panel_width * s["shape"][0] / s["shape"][1] + 0.22 for s in samples]
     height_in = max(2.0, sum(heights) + 0.45)
+    top = 0.94
+    # A column title wider than its panel is set vertically; the top margin then grows to fit it.
+    title_names = [c["name"] for c in ordered] + (["Merge"] if merge else [])
+    widest_title_pt = max(text_width_pt(name) for name in title_names)
+    rotate_titles = widest_title_pt + 6.0 > panel_width * 72
+    if rotate_titles:
+        margin_in = max(0.06 * height_in, (widest_title_pt + 6.0) / 72)
+        height_in += margin_in - 0.06 * height_in
+        top = 1 - margin_in / height_in
     fig = plt.figure(figsize=(width_in, height_in))
     grid = fig.add_gridspec(nrows, ncols, left=0.10, right=0.995, bottom=0.03,
-                            top=0.94, wspace=0.06, hspace=0.28,
+                            top=top, wspace=0.06, hspace=0.28,
                             height_ratios=[s["shape"][0] / s["shape"][1] for s in samples])
     info = {"samples": []}
     scale_records = []
+    scale_labels = []
     for i, sample in enumerate(samples, start=1):
         info_channels = []
         normalized = []
@@ -269,7 +331,8 @@ def run(input_dir, out):
             ax.set_xticks([])
             ax.set_yticks([])
             if i == 1:
-                ax.set_title(channel["name"], fontsize=7, pad=3)
+                title_kwargs = {"rotation": 90, "va": "bottom"} if rotate_titles else {}
+                ax.set_title(channel["name"], fontsize=7, pad=3, **title_kwargs)
                 ax.title.set_gid(f"chlabel-{k}")
             info_channels.append({"name": channel["name"], "display_min": low,
                                   "display_max": high})
@@ -280,12 +343,14 @@ def run(input_dir, out):
                 scale = nice_scale(raw.shape[1], sample["pixel_size_um"])
                 h, w = raw.shape
                 x0 = 0.06 * (w - 1)
-                y0 = 0.91 * (h - 1)
-                ax.plot([x0, x0 + scale["length_px"]], [y0, y0], color="white",
-                        lw=2.2, solid_capstyle="butt", gid=f"scalebar-{i}")
-                ax.text(x0 + scale["length_px"] / 2, y0 - 0.045 * (h - 1),
-                        scale["label"], color="white", fontsize=7,
-                        ha="center", va="bottom", gid=f"scalelabel-{i}")
+                # x in data pixels, y relative to the axes box (which equals the drawn image).
+                bar_transform = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
+                ax.plot([x0, x0 + scale["length_px"]], [0.06, 0.06], color="white",
+                        lw=2.2, solid_capstyle="butt", transform=bar_transform, gid=f"scalebar-{i}")
+                label = ax.text(x0 + scale["length_px"] / 2, 0.10, scale["label"], color="white",
+                                fontsize=7, ha="center", va="bottom", transform=bar_transform,
+                                gid=f"scalelabel-{i}")
+                scale_labels.append((label, ax))
                 scale_records.append({"sample": sample["name"], **scale})
         if merge:
             rgb = np.zeros((*sample["shape"], 3), dtype=float)
@@ -297,12 +362,13 @@ def run(input_dir, out):
             ax.set_xticks([])
             ax.set_yticks([])
             if i == 1:
-                ax.set_title("Merge", fontsize=7, pad=3)
+                ax.set_title("Merge", fontsize=7, pad=3, **title_kwargs)
                 ax.title.set_gid("chlabel-merge")
         info["samples"].append({"name": sample["name"], "pixel_size_um": sample["pixel_size_um"],
                                 "bit_depth": sample["bit_depth"], "channels": info_channels})
     # SVG/PDF otherwise rasterize embedded images at the figure's default dpi,
     # which can violate the required min(source width, 300-dpi panel width).
+    keep_scale_labels_in_images(fig, scale_labels)
     fig.savefig(out / "figure.svg", dpi=300)
     fig.savefig(out / "figure.pdf", dpi=300)
     fig.savefig(out / "figure.png", dpi=300)

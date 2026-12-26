@@ -4,10 +4,10 @@
 
 # 好作品
 
-`SKILL.md` 要求按交付件建立动作—对象—版本—用途—范围约束，并规定当前指令/新附件优先、双用途独立起稿、局部授权和澄清条件。每轮先读取当前案例 `input.json`，按 `material_base` 解析并逐项核验 `materials`，`requests` 只用于核对已呈现轮次的 ID 顺序；可配置项（案例入口、附件清单、轮次序列、网络、输出位置）及其缺省行为列在 `SKILL.md`。新增逐组 Rhetorical Moves 审计：保留原句、改后句、前后功能、策略、理由、证据引用与语料状态；审计只进机器 `evidence` 或独立运行记录 `run_record.json`，不污染自然主响应。`rules/routing-matrix.json` 汇总动作禁则和策略枚举，`rules/audit-contract.md` 规定材料、轮次、交付件、corpus 字段以及 `execution_status`/外层 `status` 的取值与判定条件，`scripts/check_envelope.py --input` 检查真实附件状态、无未来轮次顺序、源文逐字对应和审计关系。`/app/output/result.json` 只在执行器或案例说明指定时生成，五外层字段不变；未要求时不生成、不臆造字段。`run_record.json` 记录加载路径、模型与采样设置（不可得 `unknown`）、时间、输入文件名与 SHA-256、校验器命令与退出码，不向契约文件添加未知键。公开材料未提供修辞语料库，因此禁止虚构语料依据。
+`SKILL.md` 要求按交付件建立动作—对象—版本—用途—范围约束，并规定当前指令/新附件优先、双用途独立起稿、局部授权和澄清条件。新增逐组 Rhetorical Moves 审计：保留原句、改后句、前后功能、策略、理由、证据引用与语料状态；审计只进机器 `evidence`，不污染自然主响应。`rules/routing-matrix.json` 汇总动作禁则和策略枚举，`rules/audit-contract.md` 规定材料、轮次、交付件及 corpus 字段，`scripts/check_envelope.py --input` 检查真实附件状态、无未来轮次顺序、源文逐字对应和审计关系。公开材料未提供修辞语料库，因此禁止虚构语料依据。
 
 # 好效果
 
-2026-12-24 实际读取三个公开 `input.json` 和 common 输出契约，并核查所有声明附件。C01 缺共同作者意见、草稿、证据和请求文件；C02 缺证据、请求、英文源文和引文；C03 缺 document、两个源版本、证据和请求文件。三案均在本地工作目录 `work/public_outputs/`（不在提交包内）留下 `execution_status=not_run`、外层 `status=失败` 的结果和空 `turns`，未声称完成自然任务、动作校准或 Moves 语义审查。
+2026-12-24 实际读取三个公开 `input.json` 和 common 输出契约，并核查所有声明附件。C01 缺共同作者意见、草稿、证据和请求文件；C02 缺证据、请求、英文源文和引文；C03 缺 document、两个源版本、证据和请求文件。三案均在 `work/public_outputs/` 留下 `not_run` 结果和空 `turns`，未声称完成自然任务、动作校准或 Moves 语义审查。
 
-实际执行原 `work/test_envelope.py`，静态路由断言和 3 个外层结构场景通过；执行新增 `work/test_public_outputs.py`，三个真实公开未运行结果通过材料/结构检查，忠实翻译和编辑两个逐组合成正例通过，6 个负例实际验证缺失附件伪报已读、原句不在源文件、超全局 corpus 声明、quote 使用非 preserve 策略、无证据清理退让、轮次审计不对应会被拒绝（两个测试脚本均在工作目录，不在提交包内）。2026-12-24 按审计做文档修改后重新执行这两个脚本，均通过；三个公开 `not_run` 结果另以 `check_envelope.py RESULT --input INPUT` 复核，退出码均为 0。未测官方逐轮语义质量、R/V/S、A/B 增益或真实语料库表现；未进行人工改稿、联网或平台提交。
+实际执行原 `work/test_envelope.py`，静态路由断言和 3 个外层结构场景通过；执行新增 `work/test_public_outputs.py`，三个真实公开未运行结果通过材料/结构检查，忠实翻译和编辑两个逐组合成正例通过，6 个负例实际验证缺失附件伪报已读、原句不在源文件、超全局 corpus 声明、quote 使用非 preserve 策略、无证据清理退让、轮次审计不对应会被拒绝。未测官方逐轮语义质量、R/V/S、A/B 增益或真实语料库表现；未进行人工改稿、联网或平台提交。
