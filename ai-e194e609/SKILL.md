@@ -11,18 +11,6 @@ description: Rewrite only numbered, highlighted scientific-manuscript passages t
 
 输入为完整 Word 原稿及随附编辑要求、研究设计/术语说明和锁定要求。保持原稿语言、体裁、编号、引用体系和作者指定风格。不得联网补事实，不得输出整篇重写，不得把计划、构造示例、拟验证事项或解释写成已完成研究。声明的 Word 或目标原段缺失时，`status` 必须为 `无法判断` 或 `部分完成`，只记录已核实的目标范围与缺口；不得根据 E 编号、题面摘要或体裁常识生成替换稿。空结果不冒充完成，仍须按明确目标清单运行验证器并保留缺项报告。
 
-## 配置
-
-以下项目按案例配置，只从当前输入取值，不预设固定案例答案。在第一节第 1 步一并记录，并把实际取值与来源写入外层 `evidence.config`（键名见下表；取不到时写 `not_provided`，不得凭常识补造）。配置只决定可替换范围、语言和保护点，不改变第二至四节的保真规则，也不改变输出字段。
-
-| 配置项（`evidence.config` 键） | 来源（按优先级） | 缺省行为 |
-|---|---|---|
-| `genre` 体裁 | ① Word 编辑委托/题头；② `input.json.instruction`、`case_revision`；③ `common/task-instruction.txt` | `not_provided`：沿用原稿体裁与章节功能，不转换文体 |
-| `language` 语言 | ① 原稿正文语言；② `input.json.case_specific_instruction`；③ Word 编辑委托 | 与原稿语言一致，不翻译、不中英混排 |
-| `locked_ranges` 锁定范围 | ① Word 锁定段/锁定句说明；② `input.json.instruction`（公开输入在此声明锁定要求以 Word 为准） | 编号且高亮的目标段可替换，未编号段落全部只读 |
-| `author_requirements` 作者要求 | ① Word 各目标的编辑委托；② `input.json.case_specific_instruction`（如 E01 可原样保留的特例）；③ `common/task-instruction.txt` | 无具体要求时只做最小充分改动，已清楚的目标可原样交付并说明理由 |
-| `design_notes` 研究设计/术语说明 | ① Word 随附说明/批注；② `input.json.instruction` | 无说明时只用原稿内容，不补造术语、数据或研究设计 |
-
 ## 一、读取原稿并锁定范围
 
 1. 记录输入文件名、可用 SHA-256、案例 ID、目标编号、语言和编辑要求。
@@ -87,28 +75,10 @@ description: Rewrite only numbered, highlighted scientific-manuscript passages t
 - `replacement_text`：可直接替换的完整目标段文本，不含编号解析说明；
 - `fidelity_check`：对象，含非空的 `preserved_facts`、`evidence_and_claims`、`citations`、`scope`、`change_summary`，字符串数组 `residual_risks`，以及非空 `evidence_map`。映射每项含 `original_quote`、`replacement_excerpt`、`preserved_point`，两个摘录分别必须是原句与改后稿的精确子串。
 
-外层 `evidence` 为对象，键名固定：`input_path`、`input_sha256`（`input.json` 的 SHA-256）、`declared_material`（含 `path`、`expected_sha256`、`availability`，取值 `present`/`missing`）、`declared_target_scope`（目标编号及来源）、`config`（见「配置」）。验证器只在 `input_sha256` 与 `declared_material` 存在时核对哈希和材料状态，缺键即跳过核对，因此不得自行改名或省略。`uncertainties` 为数组，无未决项时为空。保真核对表须逐段对应，不能只给笼统“均已保留”。如运行器要求 `/app/output/result.json`，按同一结构保存。交付前必须运行结构检查，并把实际命令与退出码写入运行记录（见第六节）：
+外层 `evidence` 记录输入路径/哈希、声明 Word 的可用状态、目标定位和必要差异依据；`uncertainties` 为数组，无未决项时为空。保真核对表须逐段对应，不能只给笼统“均已保留”。如运行器要求 `/app/output/result.json`，按同一结构保存。结构检查：
 
 ```bash
 python scripts/validate_rewrite.py /path/to/result.json --input /path/to/input.json --expected E01,E02,E03 --inventory /path/to/inventory.json
 ```
 
 脚本检查字段、目标覆盖、原句定位、原句—改后稿摘录映射、核对内容非空及声明哈希/材料状态，不判断科学保真或表达质量。材料缺失时如实给 `部分完成`/`无法判断`，不得伪造 P01 或固定案例成稿，也不以验证器通过掩盖缺项。
-
-## 六、加载、运行记录与体积约束
-
-- **加载方式**：执行 Agent 先完整读取本 `SKILL.md`（含 frontmatter），再按第一至五节的编号顺序执行；`rules/fidelity-ledger.json` 只汇总保护维度，不替代本文指令。脚本从 Skill 根目录调用：`python scripts/docx_inventory.py ...`、`python scripts/validate_rewrite.py ...`。
-- **依赖**：Python 3.10+，仅标准库（`zipfile`、`xml.etree`、`hashlib`、`json`、`argparse`）；无网络、第三方包或凭证。
-- **运行记录**：每次运行必须写出 `run_record.json`，与 `result.json` 同目录（如 `/app/output/run_record.json`），字段固定：
-  - `case_id`
-  - `model_id`：执行模型名称/标识，不可得则写 `unknown`
-  - `random_settings`：随机种子或采样设置，不可得则写 `unknown`，不得编造
-  - `python_version`
-  - `run_timestamp`：ISO 8601 格式，含时区
-  - `inputs`：数组，每项含 `file` 与 `sha256`
-  - `validators`：数组，每项含实际 `command` 与 `exit_code`
-  - `completion_status`：与 `result.json` 的 `status` 相同
-- **必须运行验证器**：交付前必须按第五节命令运行 `validate_rewrite.py`，并把实际命令与退出码写入 `validators`。确实无法运行（如解释器不可用）时 `exit_code` 写 `null`，在 `uncertainties` 写明原因，且 `status` 不得为 `成功`。退出码非 0 时 `status` 同样不得为 `成功`，只把 stderr 首条错误摘要（≤ 200 字符）写入 `uncertainties`。
-- **落盘位置**：验证器拒绝 `result.json` 中未知的外层字段（报 `unexpected outer fields`），所以运行记录写成独立文件，不向 `result.json` 添加外层键；`result.json` 外层 `evidence` 只使用第五节列出的键。
-- **体积约束**：`evidence_map` 的 `original_quote`、`replacement_excerpt` 为短引，每条 ≤ 200 字符；`original_text`/`replacement_text` 只复制目标段本身。不得把 `inventory.json` 全文或验证器完整 stderr 嵌入 `result.json`（`inventory.json` 作为独立文件保存）；单次运行的 `result.json` 控制在 100 KB 以内。接近上限时精简核对字段的措辞和摘录长度，不得删去独有命题的映射或截断原文。
-- **M02**：做公开开发案例时，把该次的 `run_record.json`、`result.json`、`inventory.json` 一并保存为运行记录。
