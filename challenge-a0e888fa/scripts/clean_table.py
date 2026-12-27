@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 MISSING_STATES = {
     "not_detected",
     "below_detection_limit",
@@ -43,7 +43,20 @@ REVIEW_STATES = {
     "duplicate_conflict",
     "near_duplicate_candidate",
     "key_missing",
+    "suspected_mojibake",
 }
+
+
+class RulesError(ValueError):
+    """The rules file is structurally invalid; nothing was read from the table."""
+
+
+class InputError(ValueError):
+    """The table cannot be parsed as declared (corruption, BOM, encoding mismatch)."""
+
+
+class OutputExistsError(ValueError):
+    """The requested output directory already exists."""
 
 
 def json_text(value):
@@ -100,55 +113,55 @@ def normalize_text(value, operations):
 def read_rules(path):
     rules = json.loads(Path(path).read_text(encoding="utf-8-sig"), parse_float=str, parse_int=str)
     if rules.get("schema_version") != "1.0":
-        raise ValueError("rules.schema_version must be '1.0'")
+        raise RulesError("rules.schema_version must be '1.0'")
     fields = rules.get("fields")
     if not isinstance(fields, dict) or not fields:
-        raise ValueError("rules.fields must be a non-empty object")
+        raise RulesError("rules.fields must be a non-empty object")
     for name, cfg in fields.items():
         if cfg.get("type", "string") not in ("string", "decimal", "date", "datetime"):
-            raise ValueError("unsupported type for field " + name)
+            raise RulesError("unsupported type for field " + name)
         unit_column = cfg.get("unit", {}).get("column")
         if unit_column and unit_column in fields:
-            raise ValueError("unit column must not also be a configured value field: " + unit_column)
+            raise RulesError("unit column must not also be a configured value field: " + unit_column)
         for unit_name, conv in cfg.get("unit", {}).get("conversions", {}).items():
             scale = Decimal(str(conv.get("scale", "1")))
             if scale == 0 or not scale.is_finite():
-                raise ValueError("zero/non-finite scale for " + name + ":" + unit_name)
+                raise RulesError("zero/non-finite scale for " + name + ":" + unit_name)
             Decimal(str(conv.get("offset", "0")))
         for state in cfg.get("sentinels", {}).values():
             state_name = state if isinstance(state, str) else state.get("state")
             if state_name not in MISSING_STATES - {"unclassified_missing"}:
-                raise ValueError("invalid sentinel state for " + name)
+                raise RulesError("invalid sentinel state for " + name)
     pk = rules.get("primary_key", [])
     if not isinstance(pk, list) or any(key not in fields for key in pk):
-        raise ValueError("primary_key must be a list of configured fields")
+        raise RulesError("primary_key must be a list of configured fields")
     duplicates = rules.get("duplicates", {})
     policy = duplicates.get("conflicting_policy", "review")
     if policy not in ("review", "keep_first", "keep_most_complete", "quarantine_all"):
-        raise ValueError("invalid duplicates.conflicting_policy")
+        raise RulesError("invalid duplicates.conflicting_policy")
     if duplicates.get("identical_policy", "keep_first") not in ("keep_first", "review"):
-        raise ValueError("invalid duplicates.identical_policy")
+        raise RulesError("invalid duplicates.identical_policy")
     for key in duplicates.get("near_key_fields", []):
         if key not in fields:
-            raise ValueError("near duplicate field is not configured: " + key)
+            raise RulesError("near duplicate field is not configured: " + key)
     override_ids = set()
     for override in rules.get("row_overrides", []):
         override_id = override.get("id")
         if not override_id or override_id in override_ids:
-            raise ValueError("row_overrides require unique non-empty ids")
+            raise RulesError("row_overrides require unique non-empty ids")
         override_ids.add(override_id)
         if not isinstance(override.get("when"), dict) or not override["when"]:
-            raise ValueError("row override requires a non-empty exact-match when object: " + override_id)
+            raise RulesError("row override requires a non-empty exact-match when object: " + override_id)
         for key, value in override["when"].items():
             if key not in fields:
-                raise ValueError("row override condition field is not configured: " + key)
+                raise RulesError("row override condition field is not configured: " + key)
             if not isinstance(value, (str, int, float, list)):
-                raise ValueError("row override condition values must be scalar or list: " + override_id)
+                raise RulesError("row override condition values must be scalar or list: " + override_id)
         for key, value in override.get("fields", {}).items():
             if key not in fields:
-                raise ValueError("row override target field is not configured: " + key)
+                raise RulesError("row override target field is not configured: " + key)
             if value.get("type", fields[key].get("type", "string")) != fields[key].get("type", "string"):
-                raise ValueError("row override cannot change field type: " + key)
+                raise RulesError("row override cannot change field type: " + key)
     return rules
 
 
@@ -185,7 +198,16 @@ def read_source(path, rules):
     raw = Path(path).read_bytes()
     source_cfg = rules.get("source", {})
     encoding = source_cfg.get("encoding", "utf-8-sig")
+    head = raw[:4096]
+    if b"\x00" in head or (head and sum(byte < 9 or 14 <= byte < 32 for byte in head) / len(head) > 0.10):
+        raise InputError(
+            "input contains NUL/control bytes and is not a text table; if it is PDF, Office or a database export, "
+            "transcribe it first with the real tool and record the locator (first bytes: %s)" % head[:8].hex())
     text = raw.decode(encoding)  # strict: no silent replacement characters
+    if text.startswith("\ufeff") and not encoding.lower().replace("-", "").endswith("sig"):
+        raise InputError(
+            "UTF-8 BOM found at the start of the input but source.encoding %r does not strip it; "
+            "set source.encoding to 'utf-8-sig' (or confirm the real encoding from the source)" % encoding)
     warnings = []
     delimiter = source_cfg.get("delimiter")
     suffix = Path(path).suffix.lower()
@@ -194,7 +216,7 @@ def read_source(path, rules):
         if isinstance(data, dict):
             data = data.get("records")
         if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):
-            raise ValueError("JSON input must be an array of objects or {records: [...]}")
+            raise InputError("JSON input must be an array of objects or {records: [...]}")
         headers = []
         for row in data:
             for key in row:
@@ -217,17 +239,22 @@ def read_source(path, rules):
             headers = list(rules["fields"])
             warnings.append("input_has_no_header; configured_columns_used_for_empty_output")
         if len(headers) != len(set(headers)):
-            raise ValueError("duplicate input column names are not supported")
+            raise InputError("duplicate input column names are not supported")
         rows = []
         for line_number, row in enumerate(reader, start=2):
             if None in row:
-                raise ValueError("extra delimited values near source line " + str(line_number))
+                raise InputError("extra delimited values near source line " + str(line_number))
+            missing = [key for key, value in row.items() if value is None]
+            if missing:
+                raise InputError(
+                    "missing delimited values near source line %s: %d of %d columns empty (file is truncated or rows are ragged; "
+                    "fix the transcription instead of cleaning around it)" % (line_number, len(missing), len(headers)))
             rows.append({key: stringify(row.get(key)) for key in headers})
     absent = [key for key in rules["fields"] if key not in headers]
     if absent and rows:
-        raise ValueError("configured fields absent from input: " + ", ".join(absent))
+        raise InputError("configured fields absent from input: " + ", ".join(absent))
     if absent:
-        raise ValueError("configured fields absent from header: " + ", ".join(absent))
+        raise InputError("configured fields absent from header: " + ", ".join(absent))
     return {
         "raw": raw,
         "headers": headers,
@@ -455,6 +482,24 @@ def process_temporal(raw, cfg, assessment, field, temporal_type):
     return output
 
 
+def mojibake_candidate(value):
+    """Return the re-decoded string when `value` looks like UTF-8 misdecoded as cp1252/latin-1.
+
+    Detection only; the engine never applies the repair. U+FFFD can only appear when
+    the source itself contains it (decoding is strict).
+    """
+    if "\ufffd" in value:
+        return "contains U+FFFD replacement character"
+    for codec in ("cp1252", "latin-1"):
+        try:
+            repaired = value.encode(codec).decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            continue
+        if repaired != value:
+            return repaired
+    return None
+
+
 def process_string(raw, cfg, assessment, field):
     sentinel = sentinel_for(raw, cfg)
     if sentinel:
@@ -471,6 +516,19 @@ def process_string(raw, cfg, assessment, field):
     if normalized != value:
         add_action(assessment, "format_normalization", "fields.%s.normalization" % field, value, normalized)
     value = normalized
+    if value:
+        candidate = mojibake_candidate(value)
+        if candidate:
+            assessment["qc_status"] = "suspected_mojibake"
+            add_action(
+                assessment,
+                "suspected_mojibake",
+                "engine.mojibake_check",
+                raw,
+                value,
+                evidence=candidate,
+                note="value retained unchanged; configure fields.%s.text_repairs only from the dictionary/workorder" % field,
+            )
     pattern = cfg.get("pattern")
     allowed = cfg.get("allowed_values")
     invalid = (pattern and re.fullmatch(pattern, value) is None) or (allowed is not None and value not in allowed)
@@ -703,6 +761,12 @@ def make_report(case_id, source_path, source, rules, processed, assessments, con
         uncertainties.append("Unconfigured columns were copied without semantic validation: " + ", ".join(unconfigured))
     for state in sorted(REVIEW_STATES & set(field_qc)):
         uncertainties.append("Review required for source cells classified as " + state)
+    mojibake_fields = sorted({item["field"] for item in assessments if item["qc_status"] == "suspected_mojibake"})
+    if mojibake_fields:
+        uncertainties.append(
+            "Possible mojibake detected in %s (%d cells): values look like UTF-8 misdecoded as cp1252/latin-1 and were retained unchanged; "
+            "confirm the source encoding and add dictionary-backed text_repairs before publishing."
+            % (", ".join(mojibake_fields), field_qc["suspected_mojibake"]))
     if near_groups:
         uncertainties.append("Near-duplicate candidates were retained and require human confirmation.")
     if any(item["qc_status"] == "duplicate_conflict" for item in row_actions):
@@ -815,7 +879,7 @@ def make_markdown_report(report):
 def run(input_path, rules_path, output_path, case_id):
     output = Path(output_path).resolve()
     if output.exists():
-        raise ValueError("output path already exists; refusing to overwrite: " + str(output))
+        raise OutputExistsError("output path already exists; refusing to overwrite: " + str(output))
     source_path = Path(input_path).resolve()
     rules_file = Path(rules_path).resolve()
     if output == source_path or output == rules_file:
@@ -885,17 +949,81 @@ def run(input_path, rules_path, output_path, case_id):
         raise
 
 
+def classify_failure(exc, output):
+    """Map an exception to (category, hint) for the structured failure record."""
+    message = str(exc)
+    if isinstance(exc, OutputExistsError):
+        return "output_exists", "Choose a new --output directory or move the existing one; prior results are never overwritten."
+    if isinstance(exc, UnicodeDecodeError):
+        return "encoding_error", (
+            "Source bytes do not match rules.source.encoding=%r (byte offset %d). Determine the real encoding from the "
+            "publisher/workorder and set source.encoding explicitly; the engine never decodes with replacement characters."
+            % (exc.encoding, exc.start))
+    if isinstance(exc, json.JSONDecodeError):
+        return "input_corrupt", "JSON input is not well-formed; re-export or re-transcribe the table and record its locator instead of guessing."
+    if isinstance(exc, csv.Error):
+        return "input_corrupt", "CSV parsing failed (for example NUL bytes or an unterminated quote); inspect the raw file and re-export it."
+    if isinstance(exc, RulesError):
+        return "invalid_rules", "Fix the rules file against schemas/cleaning_rules.schema.json and the actual dictionary/workorder."
+    if isinstance(exc, InputError):
+        return "input_corrupt", "The table does not match its declared structure (ragged rows, BOM/encoding mismatch, missing columns); repair the transcription, do not clean around it."
+    if isinstance(exc, FileNotFoundError):
+        return "input_not_found", "Check the --input and --rules paths against case.json; do not fabricate a replacement table."
+    if isinstance(exc, PermissionError):
+        return "permission_denied", "Check read permission on --input/--rules and write permission in the --output parent; the engine never changes permissions."
+    if isinstance(exc, (FileExistsError, NotADirectoryError, IsADirectoryError)):
+        return "output_not_writable", "The --output parent is not a usable directory; choose an output path under a writable work directory."
+    if output.exists():
+        return "output_not_writable", "The output directory could not be created; choose a writable location."
+    return "run_failed", "Keep this message with the input hash in result.json as a failed/partial status; do not publish a success status."
+
+
+def failure_record(exc, args, output):
+    category, hint = classify_failure(exc, output)
+    record = {
+        "status": "failed",
+        "category": category,
+        "error_type": type(exc).__name__,
+        "message": str(exc),
+        "engine_version": VERSION,
+        "input": args.input,
+        "rules": args.rules,
+        "output": args.output,
+        "output_published": Path(args.output).exists(),
+        "source_modified": False,
+        "hint": hint,
+    }
+    for key, path in (("input_sha256", args.input), ("rules_sha256", args.rules)):
+        try:
+            record[key] = sha256_file(path)
+        except OSError:
+            record[key] = None
+    return record
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, help="CSV, TSV or JSON array; read-only")
     parser.add_argument("--rules", required=True, help="cleaning rules JSON, schema_version 1.0")
     parser.add_argument("--output", required=True, help="new output directory")
     parser.add_argument("--case-id", required=True)
+    parser.add_argument("--failure-report", help="optional new JSON file for the structured failure record (never overwritten)")
     args = parser.parse_args()
     try:
         report = run(args.input, args.rules, args.output, args.case_id)
     except Exception as exc:
+        record = failure_record(exc, args, Path(args.output))
         print("CLEANING_FAILED: %s: %s" % (type(exc).__name__, exc), file=sys.stderr)
+        print("CLEANING_FAILURE_JSON: " + json.dumps(record, ensure_ascii=False, sort_keys=True), file=sys.stderr)
+        if args.failure_report:
+            destination = Path(args.failure_report)
+            try:
+                if destination.exists():
+                    raise OutputExistsError("failure report path already exists; refusing to overwrite: " + str(destination))
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                write_json(destination, record)
+            except Exception as report_exc:
+                print("FAILURE_REPORT_NOT_WRITTEN: %s" % report_exc, file=sys.stderr)
         return 1
     print(json.dumps({"status": report["status"], "output": str(Path(args.output).resolve()), "counts": report["counts"], "consistency_passed": report["consistency"]["passed"]}, ensure_ascii=False))
     return 0

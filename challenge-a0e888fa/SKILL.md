@@ -51,7 +51,7 @@ python /skills/weekly-skill/scripts/result_contract.py template --case /input/ca
 ### 2.3 编码、格式、日期和单位
 
 - `source.encoding` 默认 `utf-8-sig`，严格解码，不用替换字符吞掉错误；其他编码必须有实际依据。分隔符可显式指定。
-- 乱码只用字典/工单给出的 `text_repairs` 做精确、可逆映射；不要凭视觉猜修整列。原字符串和修复动作均保留。
+- 乱码只用字典/工单给出的 `text_repairs` 做**整格精确、可逆**映射（键为整个原始单元格）；不要凭视觉猜修整列。原字符串和修复动作均保留。未被修复但可按 UTF-8→cp1252/latin-1 误解码规律还原的文本，引擎只标 `suspected_mojibake`、原值不变并进入人工确认，不自动修复。
 - 数值用十进制解析，不经二进制浮点；千分位/小数点规则须显式配置。日期只接受 `input_formats`。时区可用 `+08:00` 等固定偏移，或有 zoneinfo 数据时的 IANA 名称；无时区来源不得自行附加。
 - `unit.aliases` 只登记字典认可的同义写法；`target=source*scale+offset`，逆式 `source=(target-offset)/scale`。保留 raw unit、canonical unit、scale/offset、转换前后十进制值和回算结果。
 - 未登记单位是 `invalid_unit`，不转换；不能精确逆算时是 `conversion_not_reversible`，不发布转换值。引擎不静默四舍五入。若配置了单位列，成功转换后该列与 `<field>__unit` 同步为目标单位，原单位另存。
@@ -69,6 +69,19 @@ python /skills/weekly-skill/scripts/clean_table.py `
 ```
 
 引擎一次覆盖：**缺失/异常分类、主键重复与近似候选、格式/编码/单位转换、字段级动作日志、由实际结果计算的质量报告**。输入以只读方式打开，严格解析；先写临时同级目录，一致性检查全部通过才原子改名。已有输出、缺列、非法配置、解码失败等均报错，不覆盖输入或既有输出。
+
+任何失败都以退出码 1 结束，不发布输出目录，并在 stderr 给出两行：`CLEANING_FAILED: <异常类型>: <消息>` 和 `CLEANING_FAILURE_JSON: {...}`（status=failed、category、message、输入/规则路径与 SHA-256、output_published=false、hint）。加 `--failure-report <新文件路径>` 可把同一记录写成 JSON。类别与处置：
+
+| category | 触发情况 | Agent 应做 |
+|---|---|---|
+| `encoding_error` | 字节与 `source.encoding` 不符 | 按出版物/工单确认真实编码后改配置重跑；不得用替换字符解码 |
+| `input_corrupt` | 行列数不一致（缺列/多列）、截断 JSON、CSV 语法错误、BOM 与编码不符、二进制/非文本文件 | 说明文件损坏位置，重新转录/导出；不要绕过损坏行继续清洗 |
+| `invalid_rules` | 规则结构非法 | 对照 `schemas/cleaning_rules.schema.json` 修正规则 |
+| `input_not_found` / `permission_denied` | 输入或规则缺失 / 不可读 | 如实记录路径与错误，状态为失败；不编造替代表 |
+| `output_exists` / `output_not_writable` | 输出目录已存在 / 父目录不可写 | 换新输出路径；既有结果不被覆盖 |
+| `run_failed` | 其他异常（含 `out_of_range_action: error`） | 保留错误文本与输入哈希，状态为失败/部分完成 |
+
+成功运行时状态为 `success`、`success_with_review` 或 `empty_input`；`success_with_review` 表示存在需人工确认或隔离的记录，交付时必须原样传入 result.json。
 
 成功运行产生：
 
@@ -104,9 +117,18 @@ python /skills/weekly-skill/scripts/result_contract.py validate --case /input/ca
 
 - **材料缺失**：说明缺哪份字典/工单/表及受影响字段；可输出未验证转录，但状态为部分完成，不猜语义。
 - **无法判断**：原值保留，标 `unclassified_missing`、`invalid_*` 或人工确认项，列出记录 ID/源行、字段和原因。
-- **运行失败**：保留实际错误文本与输入哈希，状态为失败/部分完成；引擎不会覆盖原文件。不得以成功状态交付空结果。
+- **运行失败**：保留 `CLEANING_FAILURE_JSON` 的类别、消息、输入哈希与 hint，状态为失败/部分完成；引擎不会覆盖原文件。不得以成功状态交付空结果，不得通过改编码为“忽略错误”、跳过损坏行或删除报告字段来“修好”运行。
+- **编码乱码**：无法按声明编码解码 → 失败并说明；可解码但疑似乱码 → `suspected_mojibake` 标记、原值保留、人工确认；只有字典给出的整格 `text_repairs` 才修复。
+- **文件损坏 / 单位不明 / 主键冲突**：行列不齐、截断 JSON、BOM 错配、二进制文件均直接失败并给出位置；未登记单位标 `invalid_unit` 不换算；主键冲突按工单策略或保留待审，空主键标 `key_missing`。
 - **空表/全缺失**：如实报告零记录或全缺失，不做内容质量背书。
 - **主键冲突/近似重复**：无明确工单依据时保留待审，不为了行数漂亮而删除。
 - 完成必须同时满足：规则可追溯到实际字典/工单；五类处理有实际日志；原始值可恢复；报告由结果实算且对账通过；契约字段完整；状态、不确定性和人工确认真实。
 
 适用边界：标准库引擎直接支持 CSV/TSV/JSON 对象数组；PDF/Office/数据库须先用实际工具忠实转录并保留来源。它不解决统计建模、假设检验、数据库权限治理、实验设计或出版排版。
+
+## 6. 在新表上复用
+
+1. 用 `templates/data_dictionary.md` 登记实际字典（没有的材料写“未知”），用 `templates/cleaning_workorder.md` 登记工单要求。
+2. 复制 `examples/synthetic_mini.rules.json` 的结构（仅结构，不含其合成语义），按字典逐字段填写 `fields`、`primary_key`、`duplicates`、`row_overrides`，用 `schemas/cleaning_rules.schema.json` 核对。
+3. 先用 `examples/synthetic_mini.csv` + `examples/synthetic_mini_dictionary.md` 跑通一次最小流程（命令见 README），再换成实际表；输出目录必须是新路径。
+4. 用 `examples/` 中的三份文件作为脱敏样例向他人说明规则如何从字典推导；不要把示例语义套到新表上。

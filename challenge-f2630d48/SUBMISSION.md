@@ -4,7 +4,7 @@
 
 # 好作品
 
-`SKILL.md` 分开管理权威文本与实际排版：先核验路径和契约，再记录 Unicode 码点与显式换行，测量字体/标签框，调用真实工具，逐轮打开图稿做内容和排版两类检查，最后按动态契约交付。`templates/label_audit.json` 保存逐字目标、语言、码点和对象；`templates/layout_config.json` 保存版本、标签框、字体、字号与行高；`templates/review.json` 保存工具证据和八项目检。`scripts/check_run.py` 检查源哈希、目标码点、换行可逆、语言版本不多不少、标签唯一分配、字体覆盖记录、边界框重叠、产物及结果字段；通用脚本负责契约和包检查。
+`SKILL.md` 分开管理权威文本与实际排版：先核验路径和契约，再记录 Unicode 码点与显式换行，测量字体/标签框，调用真实工具，逐轮打开图稿做内容和排版两类检查，最后按动态契约交付。`templates/label_audit.json` 保存逐字目标、语言、码点和对象；`templates/layout_config.json` 保存版本、标签框、字体、字号与行高；`templates/review.json` 保存工具证据和八项目检。标签核对结果以契约指定的文件名（如 `labels_check.json`）交付，并核对输出尺寸与契约一致。`scripts/check_run.py` 检查源哈希、目标码点、换行可逆、语言版本不多不少、标签唯一分配、字体覆盖记录、边界框重叠、产物及结果字段；通用脚本负责契约和包检查。
 
 # 好效果
 

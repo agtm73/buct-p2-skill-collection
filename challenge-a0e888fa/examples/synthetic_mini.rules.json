@@ -1,0 +1,57 @@
+{
+  "schema_version": "1.0",
+  "source": {
+    "format": "csv",
+    "encoding": "utf-8-sig",
+    "delimiter": ","
+  },
+  "primary_key": ["sample_id", "metric"],
+  "duplicates": {
+    "identical_policy": "keep_first",
+    "conflicting_policy": "review"
+  },
+  "fields": {
+    "sample_id": {
+      "type": "string",
+      "blank_state": "entry_missing",
+      "normalization": ["trim"]
+    },
+    "metric": {
+      "type": "string",
+      "blank_state": "entry_missing",
+      "normalization": ["trim"],
+      "allowed_values": ["synthetic_analyte"]
+    },
+    "observed_at": {
+      "type": "datetime",
+      "blank_state": "entry_missing",
+      "input_formats": ["%Y-%m-%d %H:%M:%S"]
+    },
+    "value": {
+      "type": "decimal",
+      "blank_state": "entry_missing",
+      "sentinel_match": "trim",
+      "sentinels": {
+        "-999": "entry_missing",
+        "ND": "not_detected"
+      },
+      "unit": {
+        "column": "unit",
+        "target_unit": "ug/L",
+        "aliases": {
+          "mg/L": "mg/L",
+          "ug/L": "ug/L"
+        },
+        "conversions": {
+          "mg/L": {"scale": "1000", "offset": "0"},
+          "ug/L": {"scale": "1", "offset": "0"}
+        }
+      }
+    },
+    "note": {
+      "type": "string",
+      "blank_state": "entry_missing",
+      "normalization": ["trim"]
+    }
+  }
+}

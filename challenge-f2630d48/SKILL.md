@@ -41,18 +41,19 @@ description: 用真实生图或图像编辑工具按权威对照表修正科研�
 
 **内容校对**：逐标签对照审计表，检查每个汉字/单词、数字、大小写、空格、标点、单位、上下标和科学符号；确认语言版本严格符合要求、无遗漏语言和无额外语言。每标签在 `rendered_observation` 记录实际看到的逐行文字与状态，只有目检逐字一致才写 `pass`。将码点一致作为配置检查，把图面逐字目检作为另一项必要检查。OCR 结果一致也不能单独证明文字正确。
 
-**排版目检**：在最终显示尺寸与原生尺寸打开每张图，检查实际换行、字号、行距、字体回退、缺字方框/豆腐块、乱码、文字溢出、标签互相重叠、遮挡关键图形和对比度；同时检查非目标图形、颜色、节点和箭头关系不变。
+**排版目检**：在最终显示尺寸与原生尺寸打开每张图，检查实际换行、字号、行距、字体回退、缺字方框/豆腐块、乱码、文字溢出、标签互相重叠、遮挡关键图形和对比度；同时核对输出文件的实际像素尺寸与格式符合契约要求，分辨率不足记为 `rendering` 不通过；并检查非目标图形、颜色、节点和箭头关系不变。
 
 `review.json.render_review.artifact_reviews` 对每张要求的输出记录 `exact_text`、`numbers_units_symbols`、`language_version`、`line_breaks`、`font_glyphs`、`readability`、`non_target_preservation`、`rendering` 八项。只有实际看图后全部通过才可写 `pass`；不能把期望文本复制到“观察文本”就声称图面正确。失败则指出具体标签、字符或区域并局部重试。
 
 ### 5. 按真实契约交付
 
-输出且仅输出案例要求语言版本的真实图片、标签核对结果、布局配置和审阅记录。最后写 `/app/output/result.json`，包含正确 `case_id` 和实际 `output_contract` 的全部字段、正确类型与真实路径；如实记录工具、字体、限制和未通过项，固定模板不能覆盖契约。
+输出且仅输出案例要求语言版本的真实图片、标签核对结果、布局配置和审阅记录。标签核对结果必须使用契约指定的文件名（如 `labels_check.json`）：把 `/app/work` 中最终的逐字标签审计以该名字写入 `/app/output`，`result.json` 对应字段指向它，下方检查命令的 `--labels` 也传该路径；不要另留内容不一致的 `label_audit.json` 副本。最后写 `/app/output/result.json`，包含正确 `case_id` 和实际 `output_contract` 的全部字段、正确类型与真实路径；如实记录工具、字体、限制和未通过项，固定模板不能覆盖契约。
 
 ```sh
 python /skills/weekly-skill/scripts/check_run.py \
   --case /input/case.json --output /app/output \
-  --labels /app/output/label_audit.json --layout /app/output/layout_config.json \
+  --labels <契约指定的标签核对文件路径，如 /app/output/labels_check.json> \
+  --layout /app/output/layout_config.json \
   --review /app/output/review.json --artifact <契约要求的每个其他产物>
 ```
 

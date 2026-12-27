@@ -10,6 +10,7 @@
 - `config/cleaning_rules.example.json`：明确标注的合成字段规则示例，不是官方案例规则。
 - `schemas/cleaning_rules.schema.json`：JSON Schema 2020-12 配置结构；引擎另做必要运行时校验。
 - `templates/`：数据字典与工单登记模板，只记录证据，不提供默认科学语义。
+- `examples/`：脱敏（全合成）最小样例三件套——`synthetic_mini.csv`、`synthetic_mini_dictionary.md`、`synthetic_mini.rules.json`，演示“字典 → 规则 → 运行”的对应关系。
 - `SUBMISSION.md`：任务、作品、效果三节说明。
 
 ## 安装与依赖
@@ -20,7 +21,7 @@ Python 3.9+，无第三方包、无网络、无凭证。`requirements.txt` 只�
 
 ## 最小调用示例（合成示意，非官方结果）
 
-假设 `/app/work/mini.csv` 内容如下，且**合成字典明确**空白为录入缺失、`-999` 为录入缺失、`ND` 为未检测、单位换算为 `1 mg/L = 1000 ug/L`：
+`examples/synthetic_mini.csv` 是一份两行的全合成表，`examples/synthetic_mini_dictionary.md` 是它对应的**合成字典**：空白为录入缺失、`-999` 为录入缺失、`ND` 为未检测、单位换算为 `1 mg/L = 1000 ug/L`、无时区来源：
 
 ```csv
 sample_id,metric,observed_at,value,unit,note
@@ -28,12 +29,12 @@ S-01,synthetic_analyte,2024-01-01 08:00:00,1.25,mg/L,ok
 S-02,synthetic_analyte,2024-01-01 08:00:00,ND,ug/L,
 ```
 
-以 `config/cleaning_rules.example.json` 为起点，在 `/app/work/mini.rules.json` 中只保留该合成字典支持的规则，然后运行：
+`examples/synthetic_mini.rules.json` 是仅由该合成字典支持的规则。运行：
 
 ```bash
 python scripts/clean_table.py \
-  --input /app/work/mini.csv \
-  --rules /app/work/mini.rules.json \
+  --input examples/synthetic_mini.csv \
+  --rules examples/synthetic_mini.rules.json \
   --output /app/output/mini_run \
   --case-id SYNTHETIC-MINI
 ```
@@ -56,7 +57,32 @@ python scripts/result_contract.py validate \
 - `row_overrides`：按指标等字段精确匹配，覆盖该行的单位/QC/sentinel；条件标准化需显式配置。
 - `source`：输入编码、格式和分隔符。默认严格 UTF-8 BOM 兼容解码。
 
-完整字段见 schema 和 `SKILL.md`。配置的单位范围作用于转换后的目标单位；换算使用 `Decimal`，并检查 `(target-offset)/scale` 是否精确恢复源数值。
+完整字段见 schema 和 `SKILL.md`。配置的单位范围作用于转换后的目标单位；换算使用 `Decimal`，并检查 `(target-offset)/scale` 是否精确恢复源数值。`text_repairs` 是整格精确匹配（键为整个原始单元格）。
+
+## 在新表上使用
+
+1. 先读实际的字典、字段语义、单位/QC 规则和工单；材料缺失的部分在 `templates/data_dictionary.md` 中登记为“未知”，不要猜。
+2. 以 `examples/synthetic_mini.rules.json` 为**结构**模板（不是语义模板），按字典填写 `fields`（类型、哨兵原文、空白语义、格式、单位别名与换算、范围）、真实 `primary_key`、`duplicates` 策略和必要的 `row_overrides`；每条规则都能定位回字典/工单。
+3. 用 `templates/cleaning_workorder.md` 把工单条目映射到输出契约字段和验收检查。
+4. 用 `--output` 指向全新目录运行一次，核对 `quality_report.json` 的 `consistency.passed` 为 true，再按 `SKILL.md` 第 4 节构造 `result.json` 并运行契约检查。
+5. 把规则文件、字典定位、运行目录一起保留，他人可用相同输入 + 规则重跑并比对 manifest 哈希。
+
+## 异常与失败处理
+
+| 情况 | 行为 | 退出码 |
+|---|---|---|
+| 空表（仅表头或 0 字节） | 状态 `empty_input`，报告说明“无记录，不作内容结论” | 0 |
+| 全列缺失 / 全部 ND | 正常输出空值与各自 QC 状态，缺失比例 1.0，不插补 | 0 |
+| 单位不明（未登记或空白单位） | `invalid_unit`，不换算、保留原单位、进入人工确认 | 0 |
+| 主键冲突 / 空主键 | 按工单策略或全部保留待审（`duplicate_conflict` / `key_missing`） | 0 |
+| 可解码但疑似乱码且无字典修复 | `suspected_mojibake` 标记，原值不变 | 0 |
+| 字节与声明编码不符 | `encoding_error`，不发布输出 | 1 |
+| 行列数不一致、截断 JSON、BOM 错配、二进制文件 | `input_corrupt`，给出源行号或字节位置 | 1 |
+| 输入/规则缺失或不可读 | `input_not_found` / `permission_denied` | 1 |
+| 输出目录已存在、父目录不可写 | `output_exists` / `output_not_writable`，既有结果不变 | 1 |
+| 规则结构非法 | `invalid_rules` | 1 |
+
+失败时 stderr 固定两行：`CLEANING_FAILED: ...` 和 `CLEANING_FAILURE_JSON: {...}`；可加 `--failure-report <新文件>` 保存同一记录。引擎不改权限、不解码替换字符、不跳过损坏行、不覆盖任何已有文件。
 
 ## 输出与复核
 
@@ -71,6 +97,7 @@ python scripts/result_contract.py validate \
 5. 每条单位转换按日志参数正逆复算；非法/不可逆转换值未发布。
 6. 主键重复选择符合当案工单，近似候选仍在人工确认队列。
 7. `result.json` 含原样 `case_id` 和 output_contract 所有字段，状态与不确定性真实。
+8. 失败运行时，`CLEANING_FAILURE_JSON` / `--failure-report` 文件中的 `input_sha256` 与实际输入一致，且输出目录未被创建。
 
 ## 适用与限制
 

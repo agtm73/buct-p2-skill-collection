@@ -34,7 +34,7 @@ python /skills/weekly-skill/scripts/partial_delivery.py \
 
 ### 2. 建立可复用的单一事实源
 
-以 `templates/asset_map.json` 和 `templates/style_config.json` 为字段起点，在 `/app/work` 建版本化副本，最终按契约写入 `/app/output`。
+以 `templates/asset_map.json` 和 `templates/style_config.json` 为字段起点，在 `/app/work` 建版本化副本，最终按契约写入 `/app/output`。案例给出的样式文件（如 `style.json`）、素材映射（如 `assets_map.json`）、术语表或指定版本的基础图稿就是本轮基准：逐项读取并在配置中记录其路径与 SHA-256；模板里的色值、字号、线宽只是占位示例，必须替换为案例值。编辑输入只能是案例指定版本的文件，不得用其他版本或模板默认值代替。
 
 - **资产映射**：稳定 `asset_id` 只指向一个已核验来源；每个科学对象实例记录 `object_id → asset_id`、所属图、应有数量和渲染数量。区分原图、独立素材、参考样式，不能把参考图误当对象素材。素材复用指复用已确认来源/规则，不是随意复制外观相近对象。
 - **样式配置**：用语义色 token（如 `process_primary`）、文字角色（标题/标签/注释）、对象角色（轮廓、填充、线宽、图标规则）和间距/比例规则。记录字体实际可用性与回退；不能写未经验证的字体已安装。每张图引用同一配置版本和哈希。
@@ -58,7 +58,9 @@ python /skills/weekly-skill/scripts/partial_delivery.py \
 - 科学标签、数值、单位、节点数、连接关系及原始横竖方向是否完整保留；
 - 文字是否缺字/乱码，图形是否变形、裁切、模糊或出现多余科学对象。
 
-在 `review.json.render_review.artifact_reviews` 对每张输出填写 `asset_identity`、`object_counts`、`style_consistency`、`scientific_preservation`、`text`、`nodes_arrows`、`proportion`、`rendering` 八项。只有看到渲染图后才能写 `pass`；OCR、文件头或配置相等均不能替代目检。失败就回到具体资产/规则修正，并保留失败轮次。
+同时读取每张输出的实际像素尺寸/画布尺寸，与契约要求比对；SVG 要确认含真实矢量图元而非仅嵌入位图。尺寸不符或位图冒充矢量均记为 `rendering` 不通过。
+
+在 `review.json.render_review.artifact_reviews` 对每张输出填写 `asset_identity`、`object_counts`、`style_consistency`、`scientific_preservation`、`text`、`nodes_arrows`、`proportion`、`rendering` 八项。只有看到渲染图后才能写 `pass`；OCR、文件头或配置相等均不能替代目检。失败就回到具体资产/规则修正，并保留失败轮次。文字缺字/乱码时先核对该字体是否含所需字形，改用覆盖这些字形的回退字体重渲染该图文字后再目检；仍无法修复的图不得标记通过，须在 `review.json` 的 `limitations` 中写明，并按契约在 `result.json` 中如实填写限制。
 
 ### 5. 按契约交付
 
