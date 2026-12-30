@@ -125,7 +125,10 @@ def t_cdf(t: float, df: float) -> float:
 
 
 def t_sf_abs(t: float, df: float) -> float:
-    return 2.0 * min(t_cdf(t, df), 1.0 - t_cdf(t, df))
+    """Two-sided t tail from the direct symmetric incomplete-beta identity."""
+    if df <= 0.0:
+        raise ValueError("t degrees of freedom must be positive")
+    return ibeta(df / 2.0, 0.5, df / (df + t * t))
 
 
 def t_ppf(p: float, df: float) -> float:
@@ -380,9 +383,11 @@ def _distribution_cdf(distribution: dict, value: float) -> float:
     return math.fsum(count for key, count in distribution.items() if key <= value + 1e-12) / total
 
 
-def _lower_rank_cut(distribution: dict, alpha: float) -> int:
+def _lower_rank_cut(distribution: dict, alpha: float) -> int | None:
     candidates = [key for key in sorted(distribution) if _distribution_cdf(distribution, key) <= alpha / 2.0 + 1e-15]
-    return int(max(candidates)) if candidates else 0
+    # No nonrandomized equal-tailed distribution-free interval can attain the
+    # nominal level when even rank zero has too much tail mass.
+    return int(max(candidates)) if candidates else None
 
 
 def mann_whitney(x, y, alpha: float = 0.05) -> dict:
@@ -417,19 +422,30 @@ def mann_whitney(x, y, alpha: float = 0.05) -> dict:
     effect_se = math.sqrt(4.0 * variance_u / (n1 * n1 * n2 * n2))
     differences = sorted(a - b for a in x for b in y)
     m = len(differences)
+    ci_reason = None
+    achieved_confidence = None
     if exact:
         cut = _lower_rank_cut(distribution, alpha)
         ci_method = "distribution-free inversion of exact Mann-Whitney U (no ties)"
+        if cut is not None:
+            achieved_confidence = 1.0 - 2.0 * _distribution_cdf(distribution, cut)
     else:
         cut = max(0, int(math.floor(expected - zcrit * math.sqrt(variance_u) - 0.5)))
         ci_method = "approximate distribution-free inversion of tie-corrected Mann-Whitney U"
-    lower = differences[min(cut, m - 1)]
-    upper = differences[max(0, m - 1 - cut)]
+    if cut is None:
+        estimate_ci = None
+        ci_reason = "No nonrandomized equal-tailed exact Mann-Whitney interval attains the requested confidence level at this sample size."
+    else:
+        lower = differences[min(cut, m - 1)]
+        upper = differences[max(0, m - 1 - cut)]
+        estimate_ci = {"lower": lower, "upper": upper, "confidence_level": 1.0 - alpha, "method": ci_method}
+        if achieved_confidence is not None:
+            estimate_ci["achieved_confidence_level"] = achieved_confidence
     return {"method": "Mann-Whitney U rank-sum test", "statistic_name": "U (first group)",
             "statistic": u1, "df": None, "p_value": p_value, "p_method": p_method,
             "estimate_name": "Hodges-Lehmann shift: median of all pairwise first-second differences",
             "estimate": median(differences),
-            "estimate_ci": {"lower": lower, "upper": upper, "confidence_level": 1.0 - alpha, "method": ci_method},
+            "estimate_ci": estimate_ci, "estimate_ci_reason": ci_reason,
             "effect_size": {"name": "rank-biserial correlation", "value": effect,
                             "ci": {"lower": max(-1.0, effect - zcrit * effect_se),
                                    "upper": min(1.0, effect + zcrit * effect_se),
@@ -508,21 +524,35 @@ def wilcoxon_signed(differences, alpha: float = 0.05) -> dict:
     zcrit = NORMAL.inv_cdf(1.0 - alpha / 2.0)
     walsh = sorted((differences[i] + differences[j]) / 2.0 for i in range(n) for j in range(i, n))
     m = len(walsh)
-    if exact and not ties:
-        cut = _lower_rank_cut(distribution, alpha)
-        ci_method = "distribution-free inversion of exact Wilcoxon signed-rank statistic"
-    elif exact:
-        cut = int(_lower_rank_cut(distribution, alpha) / 2)
-        ci_method = "exact signed-rank cut with averaged ties; Walsh interval is approximate under ties"
+    ci_reason = None
+    achieved_confidence = None
+    raw_cut = _lower_rank_cut(distribution, alpha) if exact else max(0, int(math.floor(expected - zcrit * math.sqrt(variance_w) - 0.5)))
+    if raw_cut is None:
+        estimate_ci = None
+        ci_reason = "No nonrandomized equal-tailed exact Wilcoxon interval attains the requested confidence level at this nonzero-sample size."
+        ci_method = "exact signed-rank inversion unavailable at requested confidence"
     else:
-        cut = max(0, int(math.floor(expected - zcrit * math.sqrt(variance_w) - 0.5)))
-        ci_method = "approximate distribution-free inversion of signed-rank statistic"
+        cut = int(raw_cut / 2) if exact else raw_cut
+        lower_index = min(cut, m - 1)
+        upper_index = max(0, m - 1 - cut)
+        if exact and not ties:
+            # c is the largest unscaled signed-rank total whose lower CDF is <=
+            # alpha/2. Select zero-based Walsh indices c and m-1-c.
+            ci_method = "distribution-free inversion of exact Wilcoxon signed-rank statistic"
+            achieved_confidence = 1.0 - 2.0 * _distribution_cdf(distribution, raw_cut)
+        elif exact:
+            ci_method = "exact signed-rank cut with averaged ties; Walsh interval is approximate under ties"
+        else:
+            ci_method = "approximate distribution-free inversion of signed-rank statistic"
+        estimate_ci = {"lower": walsh[lower_index], "upper": walsh[upper_index],
+                       "confidence_level": 1.0 - alpha, "method": ci_method}
+        if achieved_confidence is not None:
+            estimate_ci["achieved_confidence_level"] = achieved_confidence
     return {"method": "Wilcoxon signed-rank test on non-zero paired differences",
             "statistic_name": "W+ (zero differences omitted)", "statistic": w_plus, "df": None,
             "p_value": p_value, "p_method": p_method, "n_nonzero": n,
             "estimate_name": "Hodges-Lehmann pseudomedian of Walsh averages", "estimate": median(walsh),
-            "estimate_ci": {"lower": walsh[min(cut, m - 1)], "upper": walsh[max(0, m - 1 - cut)],
-                            "confidence_level": 1.0 - alpha, "method": ci_method},
+            "estimate_ci": estimate_ci, "estimate_ci_reason": ci_reason,
             "effect_size": {"name": "matched-pairs rank-biserial correlation", "value": effect,
                             "ci": {"lower": max(-1.0, effect - zcrit * effect_se),
                                    "upper": min(1.0, effect + zcrit * effect_se),

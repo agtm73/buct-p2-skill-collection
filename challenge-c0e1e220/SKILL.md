@@ -100,20 +100,20 @@ python "$SKILL_DIR/scripts/analyze.py" \
 
 - 报告统计量、自由度、原始/校正 p、效应量口径、方向、单位和区间。区分“观察到反对零假设的证据”“未观察到足够证据”和“等效”；p 小不证明科研重要或因果。
 - 科研意义必须联系领域最小重要差异、研究设计、偏倚、外推与剩余不确定性；异常候选需测量记录核对，排除后建议敏感性分析。
-- 自动映射只处理语义明确的 `status/sources/uncertainties/change_records/cleaned_table/analysis_report/statistics` 等字段。契约声明的可选字段也会保留；可选未知字段保持 `null` 并单列记录，必填未知字段保持 `null` 且不得按名称模糊猜义，脚本以退出码 3 提醒。
-- 阅读实际契约后，建立显式映射 JSON（键为契约 dotted path），再运行：
+- 自动映射只处理语义明确的 `status/sources/uncertainties/change_records/cleaned_table/analysis_report/statistics` 等字段，并遵守声明类型；已知不确定性列表可映射为换行分隔的声明字符串，其他不兼容类型保持 `null` 并列入未解析字段。嵌套对象先建容器，数组 item 描述符递归校验。契约声明的可选字段也会保留；可选未知字段保持 `null` 并单列记录，必填未知字段保持 `null` 且不得按名称模糊猜义，脚本以退出码 3 提醒。
+- 阅读实际契约后，建立显式映射 JSON（键为契约 dotted path），再运行安全的显式 finalize 命令：
 
 ```bash
-python "$SKILL_DIR/scripts/result_contract.py" fill \
-  --case /input/case.json --result /app/output/result.json \
-  --mapping /app/work/explicit_contract_mapping.json \
-  --output /app/output/result.filled.json
-# 核实 filled 文件后，以它作为最终 /app/output/result.json
+python "$SKILL_DIR/scripts/result_contract.py" finalize \
+  --case /input/case.json --run-dir /app/output \
+  --mapping /app/work/explicit_contract_mapping.json
+# finalize 验证通过后才会有意替换该目录 result.json，并重建 run_manifest.json；
+# 验证失败不会改动原 result/manifest。若仅生成单独候选文件，可用 fill，但它不更新 manifest。
 python "$SKILL_DIR/scripts/result_contract.py" validate \
-  --case /input/case.json --result /app/output/result.filled.json
+  --case /input/case.json --result /app/output/result.json
 ```
 
-契约检查确认全部声明字段均保留、必填字段非未解析 `null`、`case_id` 原样一致；可选未知字段允许保留 `null` 并在 `_contract` 记录。未知字段映射必须来自任务语义，不是为了通过校验而填任意值。
+契约检查确认全部声明字段均保留、必填字段非未解析 `null`、值符合声明类型（含数组 items）、`case_id` 原样一致；可选未知字段允许保留 `null` 并在 `_contract` 记录。finalize 重新枚举运行目录真实文件，更新契约中的 `artifacts` 数组及 manifest 的产物 SHA-256；manifest 不对自身求哈希。未知字段映射必须来自任务语义，不是为了通过校验而填任意值。
 
 ## 6. 独立复核与异常处置
 

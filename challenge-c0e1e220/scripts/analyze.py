@@ -30,7 +30,8 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import stats_core as sc
-from result_contract import build_template, has_path, required_paths, set_path, write_json
+from result_contract import (automatic_value, build_template, has_child_fields,
+                             path_descriptors, required_paths, set_path, unresolved_paths, write_json)
 
 
 class AnalysisError(Exception):
@@ -516,8 +517,14 @@ def interpretation_text(inference, comparisons, alpha, quality, unit):
         else:
             sentences.append(f"在 α={alpha:g} 下未观察到足够反对零假设的统计证据；这不等于证明各组完全相同或等效。")
     if inference.get("estimate") is not None:
-        ci = inference.get("estimate_ci", {})
-        sentences.append(f"{inference.get('estimate_name')}={fmt(inference['estimate'])} {unit}，区间=[{fmt(ci.get('lower'))}, {fmt(ci.get('upper'))}] {unit}；区间量化估计不确定性，不是个体观测范围。")
+        ci = inference.get("estimate_ci") or {}
+        if ci:
+            sentence = f"{inference.get('estimate_name')}={fmt(inference['estimate'])} {unit}，区间=[{fmt(ci.get('lower'))}, {fmt(ci.get('upper'))}] {unit}；区间量化估计不确定性，不是个体观测范围。"
+            if ci.get("achieved_confidence_level") is not None:
+                sentence += f" 离散精确分布下实际覆盖为 {fmt(ci['achieved_confidence_level'])}。"
+            sentences.append(sentence)
+        else:
+            sentences.append(f"{inference.get('estimate_name')}={fmt(inference['estimate'])} {unit}；请求水平的精确区间不可用：{inference.get('estimate_ci_reason', '未说明原因')}")
     effect = inference.get("effect_size")
     if effect is not None:
         sentences.append(f"效应量为 {effect.get('name')}={fmt(effect.get('value'))}；方向与估计口径须一起解读。")
@@ -570,7 +577,7 @@ def make_report(analysis):
         for item in analysis["post_hoc_comparisons"]:
             first = item.get("group_first", item.get("condition_first"))
             second = item.get("group_second", item.get("condition_second"))
-            ci = item.get("estimate_ci", {})
+            ci = item.get("estimate_ci") or {}
             lines.append(f"| {first} | {second} | {item['method']} | {fmt(item['p_value_raw'])} | {fmt(item['p_value_holm'])} | {fmt(item.get('estimate'))} | {fmt(ci.get('lower'))} | {fmt(ci.get('upper'))} |")
         lines.append("")
     lines += ["## 科研意义解释", ""] + ["- " + text for text in analysis["interpretation"]]
@@ -650,7 +657,7 @@ def source_record(analysis):
 def automatic_result(case, analysis, artifact_names):
     result = build_template(case)
     paths = required_paths(case["output_contract"], include_optional=True)
-    required = set(required_paths(case["output_contract"]))
+    descriptors = path_descriptors(case["output_contract"], include_optional=True)
     source = source_record(analysis) if "input" in analysis else {}
     uncertainties = analysis.get("uncertainties", []) + analysis.get("limitations", [])
     changes = analysis.get("change_records", [])
@@ -665,16 +672,19 @@ def automatic_result(case, analysis, artifact_names):
         "code": "code/analyze.py", "code_artifact": "code/analyze.py",
         "visualization": "plot.svg", "plot": "plot.svg", "figure": "plot.svg",
         "statistics": analysis, "statistical_results": analysis, "analysis_result": analysis,
-        "exceptions": analysis.get("failure", []),
+        "exceptions": ([analysis["failure"]] if isinstance(analysis.get("failure"), dict)
+                       else analysis.get("failure", [])),
     }
     for path in paths:
-        if path == "case_id":
+        if path == "case_id" or has_child_fields(descriptors[path]):
             continue
         leaf = path.rsplit(".", 1)[-1]
         if leaf in mapping:
-            set_path(result, path, mapping[leaf])
-    unresolved = sorted(path for path in paths if path in required and path != "case_id" and has_path(result, path)[1] is None)
-    unresolved_optional = sorted(path for path in paths if path not in required and has_path(result, path)[1] is None)
+            mapped = automatic_value(mapping[leaf], descriptors[path], path)
+            if mapped is not None:
+                set_path(result, path, mapped)
+    unresolved = unresolved_paths(case, result)
+    unresolved_optional = unresolved_paths(case, result, optional=True)
     result["case_id"] = case["case_id"]
     if "status" not in result:
         result["status"] = analysis.get("status", "failed")
