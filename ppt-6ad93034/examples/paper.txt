@@ -1,0 +1,20 @@
+===== PAGE 1 =====
+Synthetic Catalyst Screening for Stable Hydrogen Production
+A. Example and B. Fixture
+Abstract
+This synthetic study asks whether a rule-based catalyst screen can improve hydrogen yield under a fixed protocol. We compare a reference catalyst with a rule-selected candidate using the same synthetic workflow. The study is a software fixture and makes no real-world chemical claim.
+1 Introduction
+Laboratory screening can consume substantial effort when candidates are evaluated without a common protocol.
+===== PAGE 2 =====
+2 Method
+The synthetic workflow normalizes each input record, applies the stated screening rule, and evaluates every retained candidate under the same protocol. Figure 1 shows that the reference catalyst achieved 42% yield under the synthetic protocol.
+Figure 1: Screening workflow and measured yield for the synthetic catalyst.
+===== PAGE 3 =====
+3 Results
+The reference condition produced 42% yield in the synthetic comparison. The follow-up synthetic condition reached 55% yield. The difference is included only to test exact numeric source checking and must not be interpreted as experimental evidence.
+Table 1: Synthetic reference and follow-up yields under the fixed protocol.
+===== PAGE 4 =====
+4 Limitations
+The fixture uses a small synthetic design and cannot establish catalyst stability, generalization, or practical efficiency.
+5 Conclusion
+The synthetic example demonstrates a traceable narrative from question to method, sourced visual evidence, limitation, and conclusion without adding scientific claims.

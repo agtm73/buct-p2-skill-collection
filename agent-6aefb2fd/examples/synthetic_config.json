@@ -1,0 +1,73 @@
+{
+  "schema_version": "1.0",
+  "sources": [
+    {
+      "name": "measurements",
+      "type": "csv",
+      "path": "synthetic_measurements.csv",
+      "encoding": "utf-8",
+      "fields": {
+        "sample id": {"name": "sample_id", "type": "string", "trim": true},
+        "replicate": {"name": "replicate", "type": "integer"},
+        "treatment": {"name": "group", "type": "string", "trim": true},
+        "response_mg_l": {
+          "name": "response_g_l",
+          "type": "number",
+          "unit": {"source": "mg/L", "target": "g/L", "scale": "0.001", "offset": "0"}
+        }
+      }
+    },
+    {
+      "name": "metadata",
+      "type": "json",
+      "path": "synthetic_metadata.json",
+      "encoding": "utf-8",
+      "fields": {
+        "id": {"name": "sample_id", "type": "string", "trim": true},
+        "donor": {"name": "donor", "type": "string", "trim": true}
+      }
+    },
+    {
+      "name": "conditions",
+      "type": "sqlite",
+      "path": "synthetic.sqlite",
+      "query": "SELECT sample_id, temperature_c FROM conditions ORDER BY sample_id",
+      "fields": {
+        "sample_id": {"name": "sample_id", "type": "string", "trim": true},
+        "temperature_c": {"name": "temperature_c", "type": "number"}
+      }
+    }
+  ],
+  "joins": [
+    {"left": "measurements", "right": "metadata", "how": "inner", "on": ["sample_id"], "validate": "many_to_one"},
+    {"left": "measurements+metadata", "right": "conditions", "how": "inner", "on": ["sample_id"], "validate": "many_to_one"}
+  ],
+  "cleaning": {
+    "fields": {
+      "sample_id": {"required": true, "missing_tokens": ["", "NA"], "missing_action": "drop"},
+      "response_g_l": {
+        "required": true,
+        "missing_tokens": ["", "NA"],
+        "missing_action": "drop",
+        "valid_min": "0",
+        "valid_max": "30",
+        "out_of_range_action": "flag"
+      }
+    },
+    "duplicates": {
+      "key": ["sample_id"],
+      "identical_policy": "keep_first",
+      "conflicting_policy": "quarantine_all"
+    }
+  },
+  "analysis": {
+    "design": "independent",
+    "value": "response_g_l",
+    "group": "group",
+    "test": "auto",
+    "alpha": 0.05,
+    "posthoc": false,
+    "plot": {"kind": "auto", "title": "Synthetic response by treatment", "y_label": "Response (g/L)"}
+  },
+  "report": {"title": "Synthetic multistep analysis (local validation only)"}
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": "1.0",
+  "synthetic": true,
+  "description": "SYNTHETIC only: two independent groups with missing value, exact duplicate and IQR outlier; not an official case.",
+  "input": {
+    "format": "csv",
+    "path": "synthetic_independent.csv"
+  },
+  "value_column": "value",
+  "group_column": "group",
+  "design": "independent",
+  "group_order": ["control", "treatment"],
+  "unit": "mg",
+  "alpha": 0.05,
+  "objective": "auto",
+  "exact_duplicate_policy": "keep_first",
+  "outlier_policy": "flag",
+  "missing_tokens": ["", "NA", "N/A", "null", "None", "NaN"]
+}

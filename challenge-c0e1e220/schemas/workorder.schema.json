@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Deterministic statistical analysis work order",
+  "type": "object",
+  "required": ["schema_version", "input", "value_column", "group_column", "design", "unit"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "synthetic": {"type": "boolean"},
+    "description": {"type": "string"},
+    "input": {
+      "type": "object",
+      "required": ["format", "path"],
+      "properties": {
+        "format": {"enum": ["csv", "json", "sqlite"]},
+        "path": {"type": "string", "minLength": 1},
+        "table": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "value_column": {"type": "string", "minLength": 1},
+    "group_column": {"type": "string", "minLength": 1},
+    "pair_id_column": {"type": "string", "minLength": 1},
+    "design": {"enum": ["independent", "paired"]},
+    "group_order": {"type": "array", "items": {"type": ["string", "number"]}, "minItems": 1, "uniqueItems": true},
+    "unit": {"type": "string", "minLength": 1},
+    "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "default": 0.05},
+    "objective": {"enum": ["auto", "descriptive", "inferential"], "default": "auto"},
+    "exact_duplicate_policy": {"enum": ["error", "keep_first"], "default": "error"},
+    "outlier_policy": {"enum": ["flag", "exclude"], "default": "flag"},
+    "missing_tokens": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}
+  },
+  "additionalProperties": true
+}

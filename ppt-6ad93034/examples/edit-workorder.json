@@ -1,0 +1,27 @@
+{
+  "mode": "edit",
+  "audience": "synthetic reviewers",
+  "time_minutes": 4,
+  "slide_count": 4,
+  "source_preservation": "full-source",
+  "operations": [
+    {
+      "slide": 2,
+      "old": "42%",
+      "new": "55%",
+      "reason": "Use the follow-up value stated on source page 3.",
+      "evidence": [{"page": 3, "section": "results", "quote": "The follow-up synthetic condition reached 55% yield."}]
+    },
+    {
+      "slide": 2,
+      "notes": "Transition to the follow-up condition and distinguish it from the reference value on source page 2.",
+      "reason": "Keep delivery guidance with the edited claim."
+    },
+    {
+      "slide": 3,
+      "action": "insert_figure",
+      "figure": "Figure 1",
+      "reason": "Insert the actual PDF region, not a placeholder."
+    }
+  ]
+}

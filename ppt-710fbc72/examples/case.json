@@ -1,0 +1,20 @@
+{
+  "case_id": "synthetic-create-example",
+  "mode": "create",
+  "output_contract": {
+    "case_id": "string",
+    "status": "string",
+    "editable_source": "presentation.pptx",
+    "export_artifact": "real PDF/PNG when available",
+    "content_map": "evidence-map.json",
+    "compliance_checks": "audit.json",
+    "exceptions": "array"
+  },
+  "constraints": {
+    "slide_count": 4,
+    "audience": "synthetic methods-reading group",
+    "duration_minutes": 6,
+    "language": "zh",
+    "source_preservation": "full"
+  }
+}

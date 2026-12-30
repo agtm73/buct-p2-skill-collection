@@ -1,0 +1,66 @@
+{
+  "schema": "evidence-slides/1.0/plan",
+  "draft": false,
+  "case_id": "SYN-SLIDES-LOCAL-ONLY",
+  "mode": "create",
+  "audience": "synthetic research group",
+  "time_minutes": 1.5,
+  "requested_slide_count": 3,
+  "language": "en",
+  "source_preservation": "full-source",
+  "source": {"path": "paper.txt", "sha256": "runtime-computed", "backend": "text", "pages": 4},
+  "template": null,
+  "figures": [
+    {
+      "id": "figure-1-p2",
+      "kind": "figure",
+      "label": "Figure 1",
+      "number": "1",
+      "page": 2,
+      "caption": "Screening workflow and measured yield for the synthetic catalyst.",
+      "available": false,
+      "reason": "This text-only shipped example has no PDF pixels; local work tests generate and verify a real PDF asset."
+    }
+  ],
+  "slides": [
+    {
+      "index": 1,
+      "kind": "title",
+      "role": "title",
+      "title": "Synthetic Catalyst Screening for Stable Hydrogen Production",
+      "claim": "A. Example and B. Fixture",
+      "bullets": [],
+      "evidence": [{"page": 1, "section": "title", "quote": "Synthetic Catalyst Screening for Stable Hydrogen Production"}],
+      "time_seconds": 20,
+      "notes": "Frame this as a synthetic software fixture; do not present it as chemical evidence. Budget 20 seconds."
+    },
+    {
+      "index": 2,
+      "kind": "content",
+      "role": "question",
+      "title": "A fixed protocol is needed for a traceable synthetic comparison",
+      "claim": "This synthetic study asks whether a rule-based catalyst screen can improve hydrogen yield under a fixed protocol.",
+      "bullets": [],
+      "evidence": [{"page": 1, "section": "abstract", "quote": "This synthetic study asks whether a rule-based catalyst screen can improve hydrogen yield under a fixed protocol."}],
+      "time_seconds": 30,
+      "notes": "Explain the comparison logic rather than reading the sentence; return to page 1 for scope. Budget 30 seconds."
+    },
+    {
+      "index": 3,
+      "kind": "content",
+      "role": "result",
+      "title": "The reference condition produced 42% yield in the synthetic comparison",
+      "claim": "The reference condition produced 42% yield in the synthetic comparison.",
+      "bullets": [],
+      "evidence": [{"page": 3, "section": "results", "quote": "The reference condition produced 42% yield in the synthetic comparison."}],
+      "requested_kind": "figure",
+      "requested_asset_id": "figure-1-p2",
+      "degraded": true,
+      "degradation_reason": "No real source image is shipped in this text-only example; no placeholder is allowed.",
+      "time_seconds": 40,
+      "notes": "State that the figure page is degraded and do not imply a visual was inserted. Budget 40 seconds."
+    }
+  ],
+  "operations": [],
+  "note": "Minimal illustrative plan only. Runtime plans include actual hashes and more slides as requested."
+}

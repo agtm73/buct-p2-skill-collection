@@ -1,0 +1,28 @@
+{
+  "case_id": "synthetic-local-only-001",
+  "output_contract": {
+    "type": "object",
+    "required": ["case_id", "status", "cleaned_data", "statistics", "figures", "report", "sources", "uncertainty", "change_records", "checkpoints", "quality"],
+    "properties": {
+      "case_id": {"type": "string"},
+      "status": {"type": "string"},
+      "notes": {"type": ["string", "null"], "description": "Optional field deliberately retained to test full-contract preservation."},
+      "cleaned_data": {"type": "string"},
+      "statistics": {"type": "object"},
+      "figures": {"type": "array"},
+      "report": {"type": "string"},
+      "sources": {"type": "array"},
+      "uncertainty": {"type": "array"},
+      "change_records": {"type": "array"},
+      "checkpoints": {"type": "array"},
+      "quality": {
+        "type": "object",
+        "required": ["input_rows", "output_rows"],
+        "properties": {
+          "input_rows": {"type": "integer"},
+          "output_rows": {"type": "integer"}
+        }
+      }
+    }
+  }
+}

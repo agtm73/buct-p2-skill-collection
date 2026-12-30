@@ -1,0 +1,35 @@
+{
+  "mode": "create",
+  "slide_count": 4,
+  "audience": "synthetic methods-reading group",
+  "duration_minutes": 6,
+  "source_preservation": "full",
+  "slides": [
+    {
+      "title": "合成材料：模板迁移最小示例",
+      "content": "只验证软件接口，不构成科学结论。",
+      "layout": "Title Slide",
+      "evidence": ["source-content.md#标题"],
+      "notes": "说明合成边界和本次检查范围。"
+    },
+    {
+      "title": "方法：真实占位符与原生对象",
+      "content": "以指定模板为包基底；正文进入实际占位符，表格保留单元格可编辑性。",
+      "evidence": ["source-content.md#方法"],
+      "notes": "指出 layout→master→theme 将由独立解包核验。"
+    },
+    {
+      "title": "结果：合成原生表格",
+      "content": "下表只用于逐格回读。",
+      "table": [["夹具", "步骤", "值"], ["A", "1", "1"], ["B", "2", "2"], ["C", "3", "3"]],
+      "evidence": ["source-content.md#结果"],
+      "notes": "逐一说明这些是合成数值，不能外推。"
+    },
+    {
+      "title": "结论与限制",
+      "content": "结构检查与真实渲染分开报告；没有 Office 后端时 PDF/PNG 必须为 SKIP。",
+      "evidence": ["source-content.md#结论与限制"],
+      "notes": "收束接口、可编辑性和限制，不声称官方案例通过。"
+    }
+  ]
+}

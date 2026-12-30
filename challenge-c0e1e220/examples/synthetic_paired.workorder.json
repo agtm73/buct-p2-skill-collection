@@ -1,0 +1,19 @@
+{
+  "schema_version": "1.0",
+  "synthetic": true,
+  "description": "SYNTHETIC only: eight complete paired measurements; not an official case.",
+  "input": {
+    "format": "csv",
+    "path": "synthetic_paired.csv"
+  },
+  "value_column": "value",
+  "group_column": "condition",
+  "pair_id_column": "subject",
+  "design": "paired",
+  "group_order": ["followup", "baseline"],
+  "unit": "mmol/L",
+  "alpha": 0.05,
+  "objective": "auto",
+  "exact_duplicate_policy": "error",
+  "outlier_policy": "flag"
+}

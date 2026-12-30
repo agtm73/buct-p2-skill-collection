@@ -1,0 +1,17 @@
+subject,condition,value
+s01,baseline,10
+s01,followup,11
+s02,baseline,11
+s02,followup,13
+s03,baseline,12
+s03,followup,13
+s04,baseline,13
+s04,followup,15
+s05,baseline,14
+s05,followup,15.5
+s06,baseline,15
+s06,followup,17.5
+s07,baseline,16
+s07,followup,17
+s08,baseline,17
+s08,followup,19

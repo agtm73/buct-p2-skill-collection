@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Checkpointed multistep analysis configuration",
+  "type": "object",
+  "required": ["schema_version", "sources", "analysis"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "type", "path", "fields"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
+          "type": {"enum": ["csv", "json", "sqlite"]},
+          "path": {"type": "string", "description": "Relative to this config file, or ${SKILL_ROOT}/...; SQLite is opened read-only."},
+          "encoding": {"type": "string", "description": "Strict codec; CSV defaults to utf-8-sig and JSON to utf-8."},
+          "delimiter": {"type": "string", "minLength": 1, "maxLength": 1},
+          "query": {"type": "string", "description": "Required for SQLite; one read-only query under PRAGMA query_only=ON."},
+          "allow_empty": {"type": "boolean", "default": false},
+          "fields": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "object",
+              "required": ["name", "type"],
+              "properties": {
+                "name": {"type": "string", "description": "Canonical aligned name; not a dataset-specific answer."},
+                "type": {"enum": ["string", "integer", "number"]},
+                "trim": {"type": "boolean"},
+                "unit": {
+                  "type": "object",
+                  "required": ["source", "target"],
+                  "properties": {
+                    "source": {"type": "string"},
+                    "target": {"type": "string"},
+                    "scale": {"type": ["string", "number"], "default": "1", "description": "Exact decimal; target=source*scale+offset."},
+                    "offset": {"type": ["string", "number"], "default": "0"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "joins": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["left", "right", "on"],
+        "properties": {
+          "left": {"type": "string", "description": "First source or accumulated left name such as measurements+metadata."},
+          "right": {"type": "string"},
+          "on": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "how": {"enum": ["inner", "left", "right", "outer"]},
+          "validate": {"enum": ["one_to_one", "one_to_many", "many_to_one", "many_to_many"], "description": "Use the relationship supported by the data dictionary; many_to_many needs explicit justification."}
+        }
+      }
+    },
+    "cleaning": {
+      "type": "object",
+      "properties": {
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "required": {"type": "boolean"},
+              "missing_tokens": {"type": "array", "items": {"type": "string"}, "description": "Exact cell tokens after configured trim; no inferred sentinels."},
+              "missing_action": {"enum": ["drop", "flag", "error"]},
+              "valid_min": {"type": ["string", "number"], "description": "Inclusive lower bound in canonical target unit."},
+              "valid_max": {"type": ["string", "number"], "description": "Inclusive upper bound in canonical target unit."},
+              "out_of_range_action": {"enum": ["flag", "drop", "null", "error"], "default": "flag"},
+              "outlier": {
+                "type": "object",
+                "properties": {
+                  "method": {"const": "iqr"},
+                  "k": {"type": "number", "exclusiveMinimum": 0},
+                  "group_by": {"type": "array", "items": {"type": "string"}},
+                  "action": {"enum": ["flag", "drop", "null", "error"], "default": "flag"}
+                }
+              }
+            }
+          }
+        },
+        "duplicates": {
+          "type": "object",
+          "properties": {
+            "key": {"type": "array", "items": {"type": "string"}},
+            "identical_policy": {"enum": ["keep_first"], "default": "keep_first"},
+            "conflicting_policy": {"enum": ["error", "quarantine_all", "keep_first"], "default": "error"}
+          }
+        }
+      }
+    },
+    "analysis": {
+      "type": "object",
+      "required": ["design", "value"],
+      "properties": {
+        "design": {"enum": ["independent", "paired", "unknown"], "description": "Must come from the study design, not from table labels."},
+        "value": {"type": "string"},
+        "group": {"type": "string"},
+        "pair_id": {"type": "string", "description": "Required for paired design; two conditions only in this version."},
+        "test": {"enum": ["auto", "student_t", "welch_t", "mann_whitney", "anova", "kruskal"]},
+        "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "default": 0.05},
+        "posthoc": {"type": "boolean", "description": "For >2 groups: pairwise Welch after ANOVA or Mann-Whitney after Kruskal, with Holm adjustment."},
+        "bootstrap_seed": {"type": "integer", "default": 20261230},
+        "bootstrap_iterations": {"type": "integer", "minimum": 100, "default": 1000},
+        "ratio": {
+          "type": "object",
+          "required": ["numerator", "denominator"],
+          "properties": {
+            "name": {"type": "string"},
+            "numerator": {"type": "string"},
+            "denominator": {"type": "string"},
+            "aggregation": {"enum": ["mean", "sum"], "default": "mean"}
+          }
+        },
+        "plot": {
+          "type": "object",
+          "properties": {
+            "kind": {"enum": ["auto", "grouped_box", "histogram"], "default": "auto"},
+            "title": {"type": "string"},
+            "y_label": {"type": "string", "description": "Include canonical unit."},
+            "bins": {"type": "integer", "minimum": 1}
+          }
+        }
+      }
+    },
+    "report": {
+      "type": "object",
+      "properties": {"title": {"type": "string"}}
+    }
+  }
+}

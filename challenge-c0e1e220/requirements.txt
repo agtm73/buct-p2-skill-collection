@@ -1,0 +1,3 @@
+# Actual runtime dependency; no automatic installation is performed.
+# Local validation used NumPy 2.5.3 on CPython 3.12.14.
+numpy>=1.24

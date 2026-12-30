@@ -1,0 +1,19 @@
+{
+  "case_id": "synthetic-demo-保留原样-001",
+  "output_contract": {
+    "type": "object",
+    "required": ["case_id", "status", "figures", "caption", "code", "element_mapping", "quality_checks", "sources", "uncertainties", "change_records"],
+    "properties": {
+      "case_id": {"type": "string"},
+      "status": {"type": "string"},
+      "figures": {"type": "array"},
+      "caption": {"type": "string"},
+      "code": {"type": "array"},
+      "element_mapping": {"type": "string"},
+      "quality_checks": {"type": "object"},
+      "sources": {"type": "array"},
+      "uncertainties": {"type": "array"},
+      "change_records": {"type": "array"}
+    }
+  }
+}

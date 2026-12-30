@@ -1,0 +1,34 @@
+{
+  "case_id": "synthetic-stats-contract-demo",
+  "output_contract": {
+    "type": "object",
+    "required": [
+      "case_id",
+      "status",
+      "cleaned_table",
+      "analysis_report",
+      "quality_report",
+      "sources",
+      "uncertainties",
+      "change_records",
+      "artifacts",
+      "code",
+      "visualization",
+      "statistics"
+    ],
+    "properties": {
+      "case_id": {"type": "string"},
+      "status": {"type": "string"},
+      "cleaned_table": {"type": "string"},
+      "analysis_report": {"type": "string"},
+      "quality_report": {"type": "string"},
+      "sources": {"type": "array"},
+      "uncertainties": {"type": "array"},
+      "change_records": {"type": "array"},
+      "artifacts": {"type": "array"},
+      "code": {"type": "string"},
+      "visualization": {"type": "string"},
+      "statistics": {"type": "object"}
+    }
+  }
+}

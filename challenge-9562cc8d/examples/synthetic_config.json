@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0",
+  "source": {"format": "long", "encoding": "utf-8-sig"},
+  "intent": "comparison",
+  "chart": "auto",
+  "x": "处理组",
+  "y": "强度",
+  "missing_tokens": {"ND": "not_detected"},
+  "duplicate_policy": "keep",
+  "outlier_policy": "flag",
+  "units": {"强度": "MPa"},
+  "labels": {"处理组": "处理组", "强度": "强度"},
+  "title": "SYNTHETIC 分组比较",
+  "error": {"type": "sd"},
+  "show_raw": true,
+  "export": {"width_mm": 89, "height_mm": 70, "dpi": 300, "min_font_pt": 7, "svg_fonttype": "none"}
+}

@@ -1,0 +1,16 @@
+{
+  "case_id": "SYN-SLIDES-LOCAL-ONLY",
+  "language": "en",
+  "output_contract": [
+    "case_id",
+    "status",
+    "editable_source",
+    "export_artifact",
+    "content_map",
+    "compliance_checks",
+    "exceptions",
+    "slide_notes",
+    "local_audit_note"
+  ],
+  "note": "Synthetic interface example only; not an official case or answer. local_audit_note is intentionally unmapped to demonstrate honest contract retention."
+}

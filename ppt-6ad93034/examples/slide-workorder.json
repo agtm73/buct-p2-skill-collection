@@ -1,0 +1,9 @@
+{
+  "mode": "create",
+  "audience": "synthetic research group",
+  "time_minutes": 6,
+  "slide_count": 6,
+  "language": "en",
+  "source_preservation": "full-source",
+  "note": "Minimal synthetic creation work order. Edit/adapt requires starting-deck.pptx and operations."
+}

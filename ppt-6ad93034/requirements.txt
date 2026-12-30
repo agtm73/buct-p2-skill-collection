@@ -1,0 +1,6 @@
+# Runtime dependencies; install explicitly in the execution image, never by the pipeline.
+python-pptx>=1.0,<2
+PyMuPDF>=1.24,<2
+Pillow>=10,<14
+# Optional PDF text fallback: pypdf is not required; pdftotext may be supplied by the environment.
+# Real PDF export uses existing LibreOffice/soffice first, then registered Windows PowerPoint.Application COM (including WPS); neither is a pip dependency.

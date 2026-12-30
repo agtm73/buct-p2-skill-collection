@@ -1,0 +1,12 @@
+record_id,group,value
+c1,control,10
+c2,control,11
+c3,control,9
+c4,control,8
+c5,control,
+t1,treatment,12
+t2,treatment,13
+t3,treatment,14
+t4,treatment,15
+t4,treatment,15
+t5,treatment,100
