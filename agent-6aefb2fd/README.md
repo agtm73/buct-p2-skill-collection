@@ -6,8 +6,8 @@
 
 - `SKILL.md`：Agent 触发、边界、执行与恢复规则。
 - `scripts/pipeline.py`：确定性五阶段引擎。
-- `scripts/result_contract.py`：实际 `case.json` 模板/契约字段检查。
-- `scripts/independent_check.py`：独立回读、统计回算、报告和图一致性检查。
+- `scripts/result_contract.py`：实际 `case.json` 模板、嵌套契约字段与声明类型检查；成功结果的必填 null/占位值会失败，诚实 failed/partial 可保留空科学字段。
+- `scripts/independent_check.py`：独立回读、统计与 Student/Welch 区间回算、根结果/报告绑定、检查点来源限制、报告和图一致性检查。
 - `scripts/make_synthetic_sqlite.py`：仅从文本 CSV 创建合成 SQLite 测试库，不覆盖既有文件。
 - `schemas/pipeline_config.schema.json`：配置接口和方法边界。
 - `examples/`：最小合成三来源输入、配置和 output_contract 示例。
@@ -96,7 +96,7 @@ output/
     └── 05_report/report.md
 ```
 
-检查点签名包含代码、上游签名、当前阶段相关配置和来源内容哈希。修改统计配置不会使已匹配的导入/清洗失效；修改来源、字段映射或代码会保守地使相应阶段及下游失效。
+检查点签名包含代码、上游签名、当前阶段相关配置和来源内容哈希。修改统计配置不会使已匹配的导入/清洗失效；修改来源、字段映射或代码会保守地使相应阶段及下游失效。导入/清洗检查点还持久化累计不确定性，恢复后重新分析时继续写入 `results.json`、报告和根 `result.json`。报告检查点分别绑定根 `result.json` 与 `report.md` 的 SHA-256；为避免循环引用，根结果只保存排除两个根绑定字段的报告检查点规范内容摘要，最终检查点文件哈希由 `manifest.json` 绑定。
 
 ## 中断恢复
 
@@ -108,7 +108,7 @@ python scripts/pipeline.py \
   --resume-from /app/output
 ```
 
-新目录只接收旧运行的连续有效前缀；第一个缺失、签名不同或产物哈希不符的阶段及全部下游重新执行。旧目录不改动。`resume_manifest.json` 记录 reused stages 和首个失效点。
+新目录只接收旧运行的连续有效前缀；第一个缺失、签名不同或产物哈希不符的阶段及全部下游重新执行。旧目录不改动。`resume_manifest.json` 记录 reused stages 和首个失效点。完整成功恢复也核验根 `result.json` 与报告检查点的哈希绑定；若根结果被改动，则只复用前四阶段并重建报告和根结果，不会原样接受篡改。
 
 ## 真实案例配置步骤
 
@@ -121,15 +121,15 @@ python scripts/pipeline.py \
 
 ## 方法边界
 
-- 独立两组：Student/Welch t 或 Mann–Whitney；独立多组：普通 ANOVA 或 Kruskal–Wallis，可选 Holm 两两比较。
+- 独立两组：Student/Welch t 或 Mann–Whitney；Student 均值差区间使用 `sp*sqrt(1/na+1/nb)` 和 `na+nb-2` 自由度，Welch 保留分别方差标准误及 Welch–Satterthwaite 自由度，独立检查器分别回算区间。独立多组：普通 ANOVA 或 Kruskal–Wallis，可选 Holm 两两比较。
 - 配对仅支持两组、唯一完整配对；多条件重复测量、Welch ANOVA、复杂混杂/层级模型不会静默替代，交付描述性限制或配置失败。
 - Shapiro/Levene 只是诊断，不能证明独立、因果或实际重要性。默认异常只标记，不自动删除。
 - 绘图支持分组箱线+全部点和单变量直方图；不是通用图表美化器。
 - JSON 不支持任意嵌套记录展开；SQLite 查询需调用者具有读权限。超大表未做流式优化，当前会将数据载入内存。
-- output_contract 的通用字段自动映射真实产物；特殊领域字段保持存在但可能为空，Agent 必须依据当案语义填入已有真实结果，不可编造。
+- output_contract 的通用字段自动映射真实产物，并按声明类型递归检查嵌套 descriptors。所有声明字段（含可选字段）都保留；成功结果的必填字段不得为 null 或占位符，因此无法映射的特殊必填字段会触发 `contract_error`，Agent 必须依据当案语义填入已有真实结果，不可编造。可选 null 必须符合声明类型；failed/partial 的必填科学字段可为空，但必须有真实失败或限制说明。
 
 ## 失败与非零退出
 
-缺列、类型错误、严格编码错误、空表、坏连接、除零、数据库失败和权限错误均给出阶段化 `PIPELINE_FAILURE_JSON`。能在上游保留的结果以 provisional `result.json` 和检查点交付；输出目录非空时直接拒绝且不修改它。不要以删除契约字段、吞异常或手写报告数字来“修复”失败。
+缺列、类型错误、NaN/Infinity 等非有限数值（`non_finite_numeric`）、严格编码错误、空表、坏连接、除零、数据库失败和权限错误均给出阶段化 `PIPELINE_FAILURE_JSON`。数值在严格导入和分析入口均检查，序列化不会把非有限值静默改成 null。能在上游保留的结果以 provisional `result.json` 和检查点交付；输出目录非空时直接拒绝且不修改它。不要以删除契约字段、吞异常或手写报告数字来“修复”失败。
 
 本地合成验证的命令、实际结果、依赖版本和限制应记录在题目 `work/`，不纳入 Skill 运行时输入；这类验证不代表官方通过、官方分数或公平 A/B。

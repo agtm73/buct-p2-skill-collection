@@ -19,6 +19,7 @@ import copy
 import datetime as _datetime
 import hashlib
 import json
+import math
 import os
 import posixpath
 import re
@@ -570,9 +571,17 @@ def pick_title(page_rows: list[dict], metadata_title: str | None) -> tuple[str, 
 
 
 def evidence(page: int, section: str, quote: str, **extra) -> dict:
-    item = {"page": page, "section": section, "quote": norm_text(quote)}
+    item = {"type": "source_quote", "page": page, "section": section, "quote": norm_text(quote)}
     item.update(extra)
     return item
+
+
+def source_only_evidence(slide_index: int, texts: list[str]) -> dict:
+    """Identify preserved starting-deck content without inventing paper support."""
+    return {
+        "type": "source_only", "source": "starting_deck", "source_slide": slide_index,
+        "section": "starting_deck", "quote": norm_text("\n".join(texts)),
+    }
 
 
 def first_claim(text: str, page: int, section: str, prefer_numbers: bool = False) -> tuple[str, dict] | None:
@@ -736,7 +745,7 @@ def deck_plan_slides(path: Path) -> list[dict]:
         texts = [shape.text_frame.text.strip() for shape in slide.shapes if getattr(shape, "has_text_frame", False) and shape.text_frame.text.strip()]
         title = slide.shapes.title.text_frame.text.strip() if slide.shapes.title is not None else (texts[0] if texts else f"Slide {i}")
         notes = slide.notes_slide.notes_text_frame.text.strip() if slide.has_notes_slide else ""
-        slides.append({"index": i, "kind": "existing", "role": "existing", "title": title, "claim": "\n".join(texts), "bullets": [], "evidence": [], "notes": notes, "time_seconds": 0})
+        slides.append({"index": i, "kind": "existing", "role": "existing", "title": title, "claim": "\n".join(texts), "bullets": [], "evidence": [source_only_evidence(i, texts)], "notes": notes, "time_seconds": 0})
     return slides
 
 
@@ -1145,7 +1154,105 @@ def full_source_required(plan: dict) -> bool:
     return str(value).lower() not in {"none", "false", "flexible", "off", "paraphrase_allowed"}
 
 
-def apply_edit_operations(prs, plan: dict, work: Path) -> tuple[list[dict], list[dict]]:
+def paper_anchor_check(anchor, pages_data: dict) -> dict:
+    """Validate one paper anchor without consulting unrelated pages or quotes."""
+    if not isinstance(anchor, dict):
+        return {"verified": False, "code": "source_preservation_evidence_malformed", "message": "evidence anchor must be an object"}
+    kind = anchor.get("type", anchor.get("evidence_type", "source_quote"))
+    page = anchor.get("page")
+    quote = norm_text(anchor.get("quote", "")) if isinstance(anchor.get("quote", ""), str) else ""
+    if kind not in {"source_quote", "paper_quote"} or isinstance(page, bool) or not isinstance(page, int) or not quote:
+        return {"verified": False, "code": "source_preservation_evidence_malformed", "page": page, "quote": quote,
+                "message": "paper evidence requires type=source_quote, an integer page and a nonempty quote"}
+    if not 1 <= page <= len(pages_data.get("pages", [])):
+        return {"verified": False, "code": "source_preservation_evidence_unverified", "page": page, "quote": quote,
+                "message": "evidence page is outside the extracted source"}
+    source_text = norm_text(pages_data["pages"][page - 1]["text"])
+    ok = quote in source_text
+    return {"verified": ok, "code": None if ok else "source_preservation_evidence_unverified",
+            "page": page, "quote": quote, "message": None if ok else "quote is not continuous text on its declared source page"}
+
+
+def operation_evidence_check(op: dict, pages_data: dict) -> tuple[list[dict], list[dict]]:
+    """Reject missing, empty, malformed, unverified and replacement-unbound evidence."""
+    if "evidence" not in op:
+        return [], [{"code": "source_preservation_evidence_missing", "message": "scientific content edit requires evidence[]"}]
+    raw = op.get("evidence")
+    if not isinstance(raw, list):
+        return [], [{"code": "source_preservation_evidence_malformed", "message": "evidence must be a nonempty list of paper anchors"}]
+    if not raw:
+        return [], [{"code": "source_preservation_evidence_empty", "message": "evidence[] must not be empty"}]
+    anchors = []
+    errors = []
+    for index, anchor in enumerate(raw, 1):
+        result = paper_anchor_check(anchor, pages_data)
+        if not result["verified"]:
+            errors.append({"code": result["code"], "evidence_index": index, "message": result["message"],
+                           "page": result.get("page"), "quote": result.get("quote")})
+        else:
+            normalized = copy.deepcopy(anchor)
+            normalized["type"] = "source_quote"
+            normalized["quote"] = result["quote"]
+            anchors.append(normalized)
+    if errors:
+        return [], errors
+
+    # A local replacement is bound to the quote containing its own new text.  A
+    # valid but unrelated quote from the same page is not sufficient.  Other
+    # scientific fields may be paraphrased, but every emitted numeric+unit token
+    # must occur in one of this operation's own verified quotes.
+    old = op.get("old", op.get("find"))
+    new = op.get("new", op.get("replace"))
+    if old is not None and new is not None:
+        replacement = norm_text(str(new))
+        if replacement:
+            supporting = [a for a in anchors if replacement in norm_text(a.get("quote", ""))]
+            if not supporting:
+                errors.append({"code": "scientific_replacement_unbound", "message": "replacement text is not present in this operation's verified evidence quote", "replacement": replacement})
+            else:
+                for token in numeric_details(replacement):
+                    if not any(numeric_token_in_text(token, a["quote"]) for a in supporting):
+                        errors.append({"code": "scientific_replacement_unit_unbound", "message": "replacement numeric+unit context is absent from its own evidence quote", "replacement": replacement, "value": token["value"]})
+    else:
+        replacement_text = " ".join(str(op[k]) for k in ("title", "claim", "body") if k in op)
+        if isinstance(op.get("bullets"), list):
+            replacement_text += " " + " ".join(str(x) for x in op["bullets"])
+        for token in numeric_details(replacement_text):
+            if not any(numeric_token_in_text(token, a["quote"]) for a in anchors):
+                errors.append({"code": "scientific_content_numeric_unbound", "message": "numeric+unit context is absent from this operation's own evidence quotes", "value": token["value"]})
+    return anchors, errors
+
+
+def synchronize_edit_plan(prs, plan: dict, operations: list[dict]) -> None:
+    """Synchronize plan/read-back claims with final text and successful change records."""
+    successful_scientific = {}
+    for diff in operations:
+        if any(x == "set_title" or x == "set_body" or x.startswith("replace_text:") for x in diff.get("changed", [])):
+            successful_scientific.setdefault(diff["slide"], []).extend(diff.get("evidence", []))
+    by_index = {int(s["index"]): s for s in plan.get("slides", [])}
+    for index, slide in enumerate(prs.slides, 1):
+        data = by_index.get(index)
+        if data is None:
+            continue
+        title = title_shape(slide)
+        data["title"] = title.text_frame.text.strip() if title is not None else ""
+        content = [shape.text_frame.text.strip() for shape in slide.shapes
+                   if getattr(shape, "has_text_frame", False) and shape != title
+                   and shape.name not in {"evidence-footer", "slide-number"} and shape.text_frame.text.strip()]
+        data["claim"] = "\n".join(content)
+        data["notes"] = slide.notes_slide.notes_text_frame.text.strip() if slide.has_notes_slide else ""
+        if index in successful_scientific and isinstance(data.get("evidence"), list):
+            existing = {json.dumps(a, ensure_ascii=False, sort_keys=True) for a in data["evidence"]}
+            for anchor in successful_scientific[index]:
+                normalized = copy.deepcopy(anchor)
+                normalized.setdefault("type", "source_quote")
+                key = json.dumps(normalized, ensure_ascii=False, sort_keys=True)
+                if key not in existing:
+                    data["evidence"].append(normalized)
+                    existing.add(key)
+
+
+def apply_edit_operations(prs, plan: dict, work: Path, pages_data: dict) -> tuple[list[dict], list[dict]]:
     diffs = []
     exceptions = []
     total = len(prs.slides)
@@ -1156,9 +1263,16 @@ def apply_edit_operations(prs, plan: dict, work: Path) -> tuple[list[dict], list
             exceptions.append({"code": "invalid_edit_slide", "operation": op_index, "message": f"invalid 1-based slide target: {number}", "severity": "error"})
             continue
         changes_scientific_content = any(k in op for k in ("old", "find", "new", "replace", "title", "claim", "body", "bullets"))
-        if changes_scientific_content and full_source_required(plan) and not isinstance(op.get("evidence"), list):
-            exceptions.append({"code": "source_preservation_evidence_missing", "slide": number, "operation": op_index, "message": "content edit skipped: full-source mode requires evidence[] with exact source page/quote", "severity": "error"})
-            continue
+        verified_evidence = op.get("evidence", [])
+        if changes_scientific_content and (full_source_required(plan) or "evidence" in op):
+            verified_evidence, evidence_errors = operation_evidence_check(op, pages_data)
+            if evidence_errors:
+                for error in evidence_errors:
+                    error.update({"slide": number, "operation": op_index, "severity": "error",
+                                  "message": "content edit skipped before mutation: " + error["message"]})
+                exceptions.extend(evidence_errors)
+                diffs.append({"slide": number, "operation": op_index, "changed": [], "reason": reason, "evidence": op.get("evidence", [])})
+                continue
         slide = prs.slides[number - 1]
         changed = []
         old = op.get("old", op.get("find"))
@@ -1213,11 +1327,11 @@ def apply_edit_operations(prs, plan: dict, work: Path) -> tuple[list[dict], list
                     changed.append("insert_real_figure:" + asset["id"])
         if not changed and not any(e.get("operation") == op_index for e in exceptions):
             exceptions.append({"code": "unsupported_or_empty_edit", "slide": number, "operation": op_index, "message": "no supported local field was changed", "severity": "error"})
-        diffs.append({"slide": number, "operation": op_index, "changed": changed, "reason": reason, "evidence": op.get("evidence", [])})
+        diffs.append({"slide": number, "operation": op_index, "changed": changed, "reason": reason, "evidence": verified_evidence})
     return diffs, exceptions
 
 
-def build_edit(plan: dict, work: Path, target: Path, versions_dir: Path) -> dict:
+def build_edit(plan: dict, work: Path, target: Path, versions_dir: Path, pages_data: dict) -> dict:
     from pptx import Presentation
     source = Path(plan["starting_deck"])
     if not source.is_file() or sha256_file(source) != plan.get("starting_deck_sha256"):
@@ -1227,7 +1341,8 @@ def build_edit(plan: dict, work: Path, target: Path, versions_dir: Path) -> dict
     copy_new(source, rollback)
     prs = Presentation(str(source))
     prs.core_properties.modified = _datetime.datetime(2000, 1, 1)
-    operations, exceptions = apply_edit_operations(prs, plan, work)
+    operations, exceptions = apply_edit_operations(prs, plan, work, pages_data)
+    synchronize_edit_plan(prs, plan, operations)
     save_pptx_deterministic(prs, target)
     after = snapshot_deck(target)
     page_diff = []
@@ -1340,30 +1455,130 @@ def check_open_xml(path: Path) -> dict:
     return {"ok": not errors, "xml_parts_parsed": xml_count, "errors": errors}
 
 
-def numeric_values(text: str) -> list[str]:
-    values = []
-    for match in NUMBER_RE.finditer(text):
-        value = norm_text(match.group())
-        if value and value not in values:
-            values.append(value)
-    return values
-
-
 def numeric_core(value: str) -> str:
     match = re.search(r"[-+]?\d[\d,]*(?:\.\d+)?", value)
     return match.group().replace(",", "") if match else value
 
 
-def verify_numbers(text: str, page_rows: list[dict]) -> list[dict]:
+_UNIT_EXACT = {
+    "%": "%", "µs": "us", "μs": "us", "ns": "ns", "ps": "ps", "ms": "ms", "s": "s",
+    "mM": "mM", "µM": "uM", "μM": "uM", "mm": "mm", "cm": "cm", "km": "km", "nm": "nm",
+    "µm": "um", "μm": "um", "MPa": "MPa", "GPa": "GPa", "kPa": "kPa", "Pa": "Pa",
+    "keV": "keV", "MeV": "MeV", "GeV": "GeV", "eV": "eV", "mV": "mV", "kV": "kV", "V": "V",
+    "mA": "mA", "A": "A", "mW": "mW", "kW": "kW", "W": "W", "kJ": "kJ", "J": "J",
+    "mg": "mg", "kg": "kg", "g": "g", "K": "K", "°C": "°C", "dB": "dB",
+    "GB": "GB", "MB": "MB", "KB": "KB", "Hz": "Hz", "kHz": "kHz", "MHz": "MHz", "GHz": "GHz",
+}
+_UNIT_CASEFOLD = {key.casefold(): value for key, value in _UNIT_EXACT.items()
+                  if key not in {"mM", "µM", "μM", "mm", "MPa", "GPa", "kPa", "Pa", "MeV", "meV"}}
+
+
+def canonical_unit(unit: str) -> str | None:
+    unit = norm_text(unit)
+    if not unit:
+        return None
+    if unit.casefold() == "percent":
+        return "%"
+    if unit in _UNIT_EXACT:
+        return _UNIT_EXACT[unit]
+    return _UNIT_CASEFOLD.get(unit.casefold(), unit)
+
+
+def numeric_details(text: str) -> list[dict]:
+    """Keep numeric value and unit together; never reduce a unit-bearing token to its core."""
+    details = []
+    seen = set()
+    for match in NUMBER_RE.finditer(text or ""):
+        value = norm_text(match.group())
+        prefix = re.match(r"[-+]?\d[\d,]*(?:\.\d+)?", value)
+        core = prefix.group().replace(",", "") if prefix else numeric_core(value)
+        unit = value[prefix.end():].strip() if prefix else ""
+        key = (core, canonical_unit(unit))
+        if key in seen:
+            continue
+        seen.add(key)
+        details.append({"value": value, "core": core, "unit": unit or None, "canonical_unit": canonical_unit(unit)})
+    return details
+
+
+def numeric_values(text: str) -> list[str]:
+    return [item["value"] for item in numeric_details(text)]
+
+
+def numeric_tokens_match(output: dict, source: dict) -> bool:
+    if output["core"] != source["core"]:
+        return False
+    # Unitless chart/workbook cells may link to a page containing the explicit
+    # unit.  A unit-bearing slide token, however, requires a compatible unit.
+    return output["canonical_unit"] is None or output["canonical_unit"] == source["canonical_unit"]
+
+
+def numeric_token_in_text(token, text: str) -> bool:
+    output = numeric_details(str(token))[0] if not isinstance(token, dict) else token
+    return any(numeric_tokens_match(output, source) for source in numeric_details(text))
+
+
+def verify_numbers(text: str, page_rows: list[dict], evidence_pages: list[int] | None = None,
+                   source_contexts: list[dict] | None = None) -> list[dict]:
+    if source_contexts is None:
+        allowed = set(evidence_pages) if evidence_pages is not None else None
+        source_contexts = [{"type": "source_quote", "page": row["page"], "text": row["text"]}
+                           for row in page_rows if allowed is None or row["page"] in allowed]
     checks = []
-    for value in numeric_values(text):
-        core = numeric_core(value)
-        pages = []
-        for row in page_rows:
-            if core in {numeric_core(v) for v in numeric_values(row["text"])}:
-                pages.append(row["page"])
-        checks.append({"value": value, "verified": bool(pages), "source_pages": pages})
+    for token in numeric_details(text):
+        matches = []
+        for context in source_contexts:
+            if any(numeric_tokens_match(token, source) for source in numeric_details(context.get("text", ""))):
+                matches.append({k: context[k] for k in ("type", "page", "source_slide") if context.get(k) is not None})
+        checks.append({**token, "verified": bool(matches),
+                       "source_pages": sorted({m["page"] for m in matches if "page" in m}), "sources": matches})
     return checks
+
+
+def validate_time_allocation(plan: dict, requested_minutes=None) -> tuple[dict, list[dict]]:
+    """Validate corrected plan times without coercing strings, booleans or nonfinite values."""
+    exceptions = []
+    minutes_value = plan.get("time_minutes") if requested_minutes is None else requested_minutes
+    minutes_ok = isinstance(minutes_value, (int, float)) and not isinstance(minutes_value, bool) and math.isfinite(float(minutes_value)) and float(minutes_value) > 0
+    expected_seconds = int(round(float(minutes_value) * 60)) if minutes_ok else None
+    if not minutes_ok:
+        exceptions.append({"code": "time_minutes_invalid", "message": "requested time_minutes must be positive, numeric and finite", "value": minutes_value, "severity": "error"})
+    valid_seconds = []
+    per_slide = []
+    for index, slide in enumerate(plan.get("slides", []), 1):
+        value = slide.get("time_seconds") if isinstance(slide, dict) else None
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value)) and float(value) > 0
+        per_slide.append({"slide": slide.get("index", index) if isinstance(slide, dict) else index, "value": value, "ok": ok})
+        if ok:
+            valid_seconds.append(float(value))
+        else:
+            exceptions.append({"code": "invalid_time_seconds", "slide": slide.get("index", index) if isinstance(slide, dict) else index,
+                               "message": "time_seconds must be positive, numeric and finite", "value": value, "severity": "error"})
+    actual_seconds = sum(valid_seconds)
+    total_ok = minutes_ok and len(valid_seconds) == len(plan.get("slides", [])) and abs(actual_seconds - expected_seconds) < 0.001
+    if minutes_ok and len(valid_seconds) == len(plan.get("slides", [])) and not total_ok:
+        exceptions.append({"code": "time_total_mismatch", "message": "sum(time_seconds) must equal requested time_minutes",
+                           "expected_seconds": expected_seconds, "actual_seconds": actual_seconds, "severity": "error"})
+    check = {"ok": not exceptions and total_ok, "requested_time_minutes": minutes_value,
+             "expected_seconds": expected_seconds, "actual_seconds": actual_seconds,
+             "tolerance_seconds": 0.001, "slides": per_slide}
+    return check, exceptions
+
+
+def source_only_anchor_check(anchor, starting_texts: dict[int, str]) -> dict:
+    if not isinstance(anchor, dict):
+        return {"verified": False, "code": "evidence_malformed", "message": "source-only anchor must be an object"}
+    slide = anchor.get("source_slide")
+    quote_value = anchor.get("quote", "")
+    if anchor.get("type") != "source_only" or anchor.get("source") != "starting_deck" or isinstance(slide, bool) or not isinstance(slide, int) or not isinstance(quote_value, str):
+        return {"verified": False, "code": "evidence_malformed", "source_slide": slide,
+                "message": "source-only evidence requires starting_deck, integer source_slide and string quote"}
+    source_text = norm_text(starting_texts.get(slide, ""))
+    quote = norm_text(quote_value)
+    ok = bool(source_text) and (not quote or quote in source_text)
+    return {"verified": ok, "code": None if ok else "evidence_quote_unverified", "type": "source_only",
+            "source_slide": slide, "quote": quote,
+            "message": None if ok else "source-only text is not present on its declared starting-deck slide"}
 
 
 def estimate_overflow(shape) -> dict | None:
@@ -1387,13 +1602,21 @@ def estimate_overflow(shape) -> dict | None:
     return None
 
 
-def independent_verify(deck: Path, plan: dict, pages_data: dict, template: Path | None = None) -> dict:
+def independent_verify(deck: Path, plan: dict, pages_data: dict, template: Path | None = None, requested_minutes=None) -> dict:
     from pptx import Presentation
     from pptx.enum.shapes import MSO_SHAPE_TYPE
     prs = Presentation(str(deck))
     exceptions = []
     slide_rows = []
     plan_slides = {int(s["index"]): s for s in plan.get("slides", [])}
+    starting_texts = {}
+    if plan.get("mode") in {"edit", "adapt"} and plan.get("starting_deck"):
+        starting_path = Path(plan["starting_deck"])
+        if starting_path.is_file():
+            starting_prs = Presentation(str(starting_path))
+            for index, starting_slide in enumerate(starting_prs.slides, 1):
+                starting_texts[index] = "\n".join(shape.text_frame.text for shape in starting_slide.shapes
+                                                   if getattr(shape, "has_text_frame", False) and shape.text_frame.text.strip())
     all_numbers_verified = True
     all_notes = True
     all_evidence = True
@@ -1426,24 +1649,36 @@ def independent_verify(deck: Path, plan: dict, pages_data: dict, template: Path 
             visible_for_numbers += "\n" + data_text
         elif planned.get("kind") == "table" and planned_data:
             visible_for_numbers += "\n" + " ".join(str(v) for row in planned_data.get("rows", []) for v in row)
-        numbers = verify_numbers(visible_for_numbers, pages_data["pages"])
+        evidence_checks = []
+        numeric_contexts = []
+        anchors = planned.get("evidence")
+        if not isinstance(anchors, list) or not anchors:
+            all_evidence = False
+            exceptions.append({"code": "evidence_missing", "slide": i, "message": "delivered slide has no page-level evidence", "severity": "error"})
+            anchors = []
+        for anchor in anchors:
+            kind = anchor.get("type", anchor.get("evidence_type", "source_quote")) if isinstance(anchor, dict) else None
+            if kind == "source_only":
+                checked = source_only_anchor_check(anchor, starting_texts)
+                if checked["verified"]:
+                    numeric_contexts.append({"type": "source_only", "source_slide": checked["source_slide"],
+                                             "text": starting_texts[checked["source_slide"]]})
+            else:
+                checked = paper_anchor_check(anchor, pages_data)
+                checked["type"] = "source_quote"
+                if checked["verified"]:
+                    numeric_contexts.append({"type": "source_quote", "page": checked["page"],
+                                             "text": pages_data["pages"][checked["page"] - 1]["text"]})
+            evidence_checks.append(checked)
+            if not checked["verified"]:
+                all_evidence = False
+                exceptions.append({"code": checked.get("code") or "evidence_quote_unverified", "slide": i,
+                                   "message": checked.get("message"), "evidence": checked, "severity": "error"})
+        numbers = verify_numbers(visible_for_numbers, pages_data["pages"], source_contexts=numeric_contexts)
         unverified = [n for n in numbers if not n["verified"]]
         if unverified:
             all_numbers_verified = False
             exceptions.append({"code": "number_unverified", "slide": i, "message": [n["value"] for n in unverified], "severity": "error"})
-        evidence_checks = []
-        for anchor in planned.get("evidence", []):
-            page = anchor.get("page")
-            quote = norm_text(anchor.get("quote", ""))
-            source_text = norm_text(pages_data["pages"][page - 1]["text"]) if isinstance(page, int) and 1 <= page <= len(pages_data["pages"]) else ""
-            ok = bool(quote and quote in source_text)
-            evidence_checks.append({"page": page, "quote": quote, "verified": ok})
-            if not ok:
-                all_evidence = False
-                exceptions.append({"code": "evidence_quote_unverified", "slide": i, "message": f"page {page}: {quote[:100]}", "severity": "error"})
-        if plan.get("mode") == "create" and not planned.get("evidence"):
-            all_evidence = False
-            exceptions.append({"code": "evidence_missing", "slide": i, "message": "created slide has no source anchor", "severity": "error"})
         notes_ok = bool(notes) and norm_text(notes) != norm_text("\n".join(texts))
         if not notes_ok:
             all_notes = False
@@ -1487,7 +1722,10 @@ def independent_verify(deck: Path, plan: dict, pages_data: dict, template: Path 
                 overflow_risks.append({"slide": i, "shape": shape.name, "reason": "shape outside slide bounds"})
         slide_rows.append({
             "index": i, "title": title, "visible_text": "\n".join(texts), "notes": notes,
-            "time_seconds": planned.get("time_seconds"), "claim": planned.get("claim", ""),
+            "time_seconds": planned.get("time_seconds"),
+            "claim": "\n".join(shape.text_frame.text.strip() for shape in slide.shapes
+                               if getattr(shape, "has_text_frame", False) and shape != slide.shapes.title
+                               and shape.name not in {"evidence-footer", "slide-number"} and shape.text_frame.text.strip()),
             "evidence": planned.get("evidence", []), "evidence_checks": evidence_checks,
             "layout": {"name": slide.slide_layout.name, "partname": str(slide.slide_layout.part.partname)},
             "pictures": pictures, "charts": charts, "tables": tables, "asset_hash_matches": asset_hash_matches,
@@ -1498,14 +1736,12 @@ def independent_verify(deck: Path, plan: dict, pages_data: dict, template: Path 
         for op_index, op in enumerate(plan.get("operations", []), 1):
             if not any(k in op for k in ("old", "find", "new", "replace", "title", "claim", "body", "bullets")):
                 continue
-            anchors = op.get("evidence") if isinstance(op.get("evidence"), list) else []
-            if not anchors:
-                operation_evidence_rows.append({"operation": op_index, "verified": False, "reason": "missing evidence"})
+            anchors, evidence_errors = operation_evidence_check(op, pages_data)
+            if evidence_errors:
+                operation_evidence_rows.append({"operation": op_index, "verified": False, "errors": evidence_errors})
             for anchor in anchors:
-                page = anchor.get("page") if isinstance(anchor, dict) else None
-                quote = norm_text(anchor.get("quote", "")) if isinstance(anchor, dict) else ""
-                source_text = norm_text(pages_data["pages"][page - 1]["text"]) if isinstance(page, int) and 1 <= page <= len(pages_data["pages"]) else ""
-                operation_evidence_rows.append({"operation": op_index, "page": page, "quote": quote, "verified": bool(quote and quote in source_text)})
+                operation_evidence_rows.append({"operation": op_index, "page": anchor["page"], "quote": anchor["quote"],
+                                                "verified": True, "replacement_bound": True})
         if any(not row["verified"] for row in operation_evidence_rows):
             exceptions.append({"code": "source_preservation_violation", "message": [row for row in operation_evidence_rows if not row["verified"]], "severity": "error"})
     open_xml = check_open_xml(deck)
@@ -1515,6 +1751,8 @@ def independent_verify(deck: Path, plan: dict, pages_data: dict, template: Path 
     count_ok = len(prs.slides) == expected
     if not count_ok:
         exceptions.append({"code": "slide_count_mismatch", "message": f"expected {expected}, read {len(prs.slides)}", "severity": "error"})
+    time_check, time_exceptions = validate_time_allocation(plan, requested_minutes)
+    exceptions.extend(time_exceptions)
     theme = {"checked": False, "ok": None, "reason": "no external template; built-in theme"}
     if template:
         before = zip_part_hashes(template, ("ppt/theme/", "ppt/slideMasters/", "ppt/slideLayouts/"))
@@ -1526,8 +1764,9 @@ def independent_verify(deck: Path, plan: dict, pages_data: dict, template: Path 
         exceptions.append({"code": "overflow_risk", "message": f"{len(overflow_risks)} heuristic text/geometry risk(s)", "severity": "error"})
     checks = {
         "slide_count": {"ok": count_ok, "expected": expected, "actual": len(prs.slides)},
-        "notes": {"ok": all_notes, "read_back": True}, "evidence": {"ok": all_evidence, "quote_page_check": True},
-        "numbers": {"ok": all_numbers_verified, "read_back_visible_text": True},
+        "time_allocation": time_check,
+        "notes": {"ok": all_notes, "read_back": True}, "evidence": {"ok": all_evidence, "quote_page_check": True, "source_only_type_check": True},
+        "numbers": {"ok": all_numbers_verified, "read_back_visible_text": True, "evidence_linked_pages_only": True, "unit_context_required": True},
         "figures_tables": {"ok": all_figures, "embedded_asset_hash_check": True},
         "theme_layout": theme, "overflow_risk": {"ok": not overflow_risks, "heuristic_only": True, "risks": overflow_risks},
         "source_preservation": {"ok": all(row["verified"] for row in operation_evidence_rows), "required": full_source_required(plan), "operation_evidence": operation_evidence_rows},
@@ -1761,12 +2000,12 @@ def finish(args) -> None:
         versions = {"mode": "create", "presentation_sha256": sha256_file(deck), "starting_deck_sha256": None, "rollback_file": None, "page_diff": [{"slide": i, "status": "added", "reason": "initial evidence-bound generation"} for i in range(1, len(plan["slides"]) + 1)]}
         operations = []
     else:
-        edit = build_edit(plan, work, deck, out / "versions")
+        edit = build_edit(plan, work, deck, out / "versions", pages_data)
         versions = edit["versions"]
         operations = edit["operations"]
         build_exceptions.extend(edit["exceptions"])
     write_json_new(out / "plan.json", plan, replace=True)
-    verification = independent_verify(deck, plan, pages_data, Path(plan["template"]) if plan.get("template") and plan["mode"] == "create" else None)
+    verification = independent_verify(deck, plan, pages_data, Path(plan["template"]) if plan.get("template") and plan["mode"] == "create" else None, requested_minutes=context["minutes"])
     verification["exceptions"].extend(build_exceptions)
     if plan["mode"] in {"edit", "adapt"}:
         unchanged_ok = all(row["preservation_ok"] for row in versions["page_diff"])

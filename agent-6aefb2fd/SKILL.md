@@ -34,7 +34,7 @@ description: 多表/多来源科研数据的端到端导入、字段与单位对
 - `sources[]` 支持 `csv`、`json`（对象数组或 `{"records":[...]}`）和 `sqlite`。SQLite 必须给单只读 `query`，以 `mode=ro` 和 `PRAGMA query_only=ON` 打开。
 - 每个原始列在 `fields` 中显式映射为 `name`、`type`。缺映射列、重复目标名、非键列碰撞和空连接键会失败；未映射列只留原快照，不静默进入分析。
 - CSV 默认严格 `utf-8-sig`，JSON 默认严格 UTF-8。编码必须有材料依据，禁止 `errors=ignore` 或替换字符吞错。行列数不齐、重复表头、截断 JSON 均失败。
-- 数字用 `Decimal` 解析。`unit` 定义 `target=source*scale+offset`，保存转换值、参数和逆算值；零比例或不可精确逆算失败。清洗上下限使用**转换后的目标单位**。
+- 数字用 `Decimal` 解析，NaN/Infinity 等非有限输入在导入或分析入口以 `non_finite_numeric` 非零失败，不得转成 null 掩盖。`unit` 定义 `target=source*scale+offset`，保存转换值、参数和逆算值；零比例或不可精确逆算失败。清洗上下限使用**转换后的目标单位**。
 - 多表必须按字典声明 `joins`、`on`、`how` 和 `validate`。连接顺序的 `left` 是首表或累计名（如 `measurements+metadata`）。不得为了行数擅自做多对多笛卡尔连接。
 
 ### 清洗优先级
@@ -49,7 +49,7 @@ description: 多表/多来源科研数据的端到端导入、字段与单位对
 ### 统计与图形
 
 - `analysis.design` 必须来自研究设计：`independent`、`paired` 或 `unknown`。`unknown` 不强行推断，只交付描述性部分结果。
-- 两组独立数据：`auto` 根据样本量、Shapiro 诊断和 Levene 诊断选择 Student t、Welch t 或 Mann–Whitney，并给均值差或秩双列相关及可用区间。诊断不是独立性的证明，小样本检验能力有限。
+- 两组独立数据：`auto` 根据样本量、Shapiro 诊断和 Levene 诊断选择 Student t、Welch t 或 Mann–Whitney，并给均值差或秩双列相关及可用区间。Student 区间必须用合并标准差 `sp*sqrt(1/na+1/nb)`；Welch 使用分别方差标准误和 Welch–Satterthwaite 自由度，二者不得混用。诊断不是独立性的证明，小样本检验能力有限。
 - 三组及以上独立数据：支持普通单因素 ANOVA 或 Kruskal–Wallis；不满足前提时降级 Kruskal。可选 Holm 校正的两两比较。本版不伪装实现 Welch ANOVA。
 - 两组配对：需要 `pair_id`、每对每组唯一观测及至少三个完整配对；按差值诊断选配对 t 或 Wilcoxon。多条件重复测量本版只给描述结果。
 - 零方差、样本不足、无完整配对等无法计算时说明原因并降级。配置 `ratio` 时聚合分母为零为确定失败，不生成无穷或伪造值。
@@ -68,7 +68,7 @@ python /skills/weekly-skill/scripts/pipeline.py \
 
 输出路径已有任何内容时拒绝覆盖；输入始终以只读/快照方式使用。控制台成功记录列出五个 executed stages。状态可以是 `success`、`success_with_limitations`、`partial` 或 `failed`；有待审异常或方法降级不得写成无限制成功。
 
-每个 `checkpoints/*.json` 包含：阶段状态、规则签名、代码 SHA-256、逐项输入/输出相对路径与 SHA-256、行数前后变化、规则和摘要。`run_state.json` 记录最近有效阶段与失败阶段；`manifest.json` 汇总产物哈希和依赖版本。
+每个 `checkpoints/*.json` 包含：阶段状态、规则签名、代码 SHA-256、逐项输入/输出相对路径与 SHA-256、行数前后变化、规则、摘要和累计不确定性来源。报告检查点另存根 `result.json`/`report.md` 哈希绑定，根结果保存排除根绑定字段的稳定内容摘要，最终 `manifest.json` 绑定报告检查点文件自身以避免循环哈希。`run_state.json` 记录最近有效阶段与失败阶段；`manifest.json` 汇总产物哈希和依赖版本。
 
 ## 3. 中断恢复，不覆盖旧运行
 
@@ -82,7 +82,7 @@ python /skills/weekly-skill/scripts/pipeline.py \
   --resume-from /app/output
 ```
 
-只复制旧运行中**连续有效前缀**，且要求当前阶段签名和全部产物哈希匹配。首个失效/缺失阶段及所有下游阶段重新执行；已失效阶段绝不因文件仍存在而跳过。`resume_manifest.json` 和运行日志列出 reused/executed。若需保留正式路径，应由调用者管理新目录，不让引擎覆盖旧证据。
+只复制旧运行中**连续有效前缀**，且要求当前阶段签名和全部产物哈希匹配。首个失效/缺失阶段及所有下游阶段重新执行；已失效阶段绝不因文件仍存在而跳过。完整恢复也检查根结果哈希，篡改根 `result.json` 会使 report 失效并重建，而不是接受旧根结果。复用导入/清洗时从检查点恢复其累计不确定性，并传到后续统计、报告和根结果。`resume_manifest.json` 和运行日志列出 reused/executed。若需保留正式路径，应由调用者管理新目录，不让引擎覆盖旧证据。
 
 仅修改统计配置会使 `analyze` 及下游失效，保留签名仍匹配的导入和清洗；修改来源或映射则从首阶段重跑。修改代码会使签名全部改变，这是有意的保守行为。
 
@@ -91,7 +91,7 @@ python /skills/weekly-skill/scripts/pipeline.py \
 - `stages/03_analyze/analysis.json` 是统计结构化产物。
 - `stages/04_visualize/results.json` 加入每组原始绘图值、行 ID、统计引用、图件路径和 SHA-256；绘图程序重新读取此 JSON。
 - `report.md` 再由上述 JSON 渲染，不允许手工回填任何正文数值、表格或图注。
-- 最终 `/app/output/result.json` 从实际 case 动态构建，保留所有声明字段（包括可选字段）和原样 `case_id`，并含来源、状态、不确定性、变更记录、检查点和产物路径。未知契约字段保持存在且为空，不得编造语义；Agent 应按实际字段语义进一步映射已有真实产物。
+- 最终 `/app/output/result.json` 从实际 case 动态构建，保留所有声明字段（包括可选字段）和原样 `case_id`，并含来源、状态、不确定性、变更记录、检查点和产物路径。契约检查递归支持声明类型和嵌套 descriptors；成功结果的必填 null/占位值会触发 `contract_error`，不得编造语义。可选 null 必须符合类型；failed/partial 可留空必填科学字段，但必须有真实 failure/error/uncertainty/limitations 说明。Agent 应按实际字段语义进一步映射已有真实产物。
 
 执行：
 
@@ -101,7 +101,7 @@ python /skills/weekly-skill/scripts/result_contract.py validate \
 python /skills/weekly-skill/scripts/independent_check.py --run /app/output
 ```
 
-独立检查器重新读取 CSV、JSON、SQLite 快照和 SVG/PNG，回算描述统计及支持的推断检验、十进制单位转换、行数对账、报告表格和图数据哈希。它是内部一致性验证，不是官方评分器。
+独立检查器重新读取 CSV、JSON、SQLite 快照和 SVG/PNG，回算描述统计及支持的推断检验、Student/Welch 均值差区间、十进制单位转换、行数对账、报告表格和图数据哈希，并验证根结果/报告哈希绑定及恢复的不确定性来源。它是内部一致性验证，不是官方评分器。
 
 ## 5. 故障定位与部分交付
 
@@ -110,6 +110,7 @@ python /skills/weekly-skill/scripts/independent_check.py --run /app/output
 | `empty_input` / `empty_join` | 默认非零失败；不伪造统计或空图。只有明确 `allow_empty` 才允许导入后继续降级。 |
 | `missing_column` / `field_collision` / `join_validation_failed` | 指出来源、字段或连接；修正映射/关系后从最近有效检查点恢复。 |
 | `type_error` / `encoding_error` / `input_corrupt` | 严格失败，指出字段/行列或解码错误；不静默 coercion、不忽略坏行。 |
+| `non_finite_numeric` | NaN/Infinity 在导入或分析阶段明确非零失败；不把非有限值转为 null 冒充有效结果。 |
 | `division_by_zero` | 统计阶段失败，保留导入和清洗检查点；修正分子/分母规则后恢复。 |
 | `database_connection_failed` / `query_failed` | 记录 SQLite 打开或查询错误；不用其他表冒充查询结果。 |
 | `permission_denied` / `output_exists` | 如实报告；换有权限的新路径，不提升权限、不覆盖证据。 |

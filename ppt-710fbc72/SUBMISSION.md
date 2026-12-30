@@ -23,4 +23,19 @@
 - 本机没有 LibreOffice/soffice，但发现 PowerPoint.Application 注册到 WPS Office；管线通过只读 COM 实际导出 9 页 PDF，并由 PyMuPDF 生成 9 张 1440×810 PNG，页数、尺寸和非空白检查均为 PASS。另对 9 页迁移册和 4 页最小示例逐页查看实图，修复了继承占位符局部 xfrm 导致的零宽正文及表格行高未同步问题；最终双图、宽图、表格、原生图表和中英文文本可读，未见页脚碰撞。
 - 导出失败通过显式无效后端测试非零与诚实记录，不冒充真实渲染。Microsoft PowerPoint 与 LibreOffice 后端未在本机执行，跨后端字体/视觉一致性仍未验证。
 
+## v2 定向修复的本地复验（2026-12-30）
+
+以下仅是本次实际执行的合成回归结果，证据在 `../work/`：
+
+- 重新执行完整 `work/test_skill.py`，进程退出 0；既有场景与 7 项 v2 断言组均通过。汇总见 `../work/test-results.json`。
+- 对缺少 `rPr` 的源 runs，回读确认迁移后的 run/field 均有显式 `rPr` 与主题字体引用，标题和页码声明字号已写入；溢出审计记录逐 run 的有效字号来源。
+- 将图表工作簿源关系改为非连续 `rId9` 后，输出图表 XML 引用与输出 `.rels` 的新 ID 一致，工作簿存在；另注入 `rId404` 后独立审计报 `XML_RELATIONSHIP_REFERENCE_BROKEN`。证据见 `../work/synthetic/chart-nonseq-output/` 与 `../work/synthetic/chart-badref-work/reread-audit.json`。
+- create 模式表格记录预期单元格矩阵和哈希；篡改首格后 verify 返回非零并报 `TABLE_CELL_TEXT_CHANGED`。证据见 `../work/synthetic/table-tampered-work/reread-audit.json`。
+- 预置旧 `work/render/presentation.pdf` 后调用退出 0 的 no-op 假渲染器，结果为 `render FAIL`、进程非零且未复制旧 PDF。证据见 `../work/synthetic/stale-render-output/result.json`。
+- source-content、论文 PDF、create 图片均进入输入清单和 `result.sources` 并带 SHA-256/安全标识；修改 source-content 后重新 plan 的哈希发生变化的断言通过。证据见 `../work/synthetic/create-valid-work/input-manifest.json` 与 `../work/synthetic/create-changed-work/input-manifest.json`。
+- 本次自动检测到 WPS Office 的 PowerPoint.Application COM，正常 9 页合成册真实导出为 9 页 PDF 和 9 张 1440×810、非空白 PNG，自动渲染检查 PASS；详见 `../work/synthetic/normal-output/render-report.json`。本次未另做人工逐页视觉验收。
+- `versions/v1_candidate_20261230` 的 13 个文件在修复前后逐文件 SHA-256/字节数比较为 0 差异；证据见 `../work/v1-before-v2-hashes.json`、`../work/v1-after-v2-hashes.json`。
+
+未运行 Microsoft PowerPoint 或 LibreOffice 后端，未验证所有模板/字体组合，也未进行官方案例、隐藏案例或公平对照测试。
+
 没有加载基础 Agent 做公平对照，也没有运行组织方固定案例；质量增益和跨环境视觉一致性需由实际环境验证。

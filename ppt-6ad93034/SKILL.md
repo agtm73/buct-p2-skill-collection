@@ -52,8 +52,8 @@ python scripts/academic_slides.py finish \
 
 1. `slides[].title` 写成一句结论，不只写“方法/结果”。
 2. 一页只保留一个 `claim`；`bullets` 仅支撑该主张，不新增第二个结论。
-3. 按受众与总时长调整页序；`time_seconds` 总和应等于请求时长。
-4. `evidence[]` 只写实际页码、章节和原文连续引文；图号/表号与图注一致。
+3. 按受众与总时长调整页序；每个 `time_seconds` 必须是有限正数，总和等于请求时长，不能用字符串或布尔值冒充数字。
+4. `evidence[]` 只写实际页码、章节和原文连续引文；图号/表号与图注一致。编辑保留的起始稿内容使用显式 `source_only`，不伪造论文证据。
 5. `notes` 写为什么转到此页、如何解释证据、被追问时回到哪页，不能复制可见页面。
 6. 数字、单位、符号必须回原页核对；不要按印象取整。
 
@@ -70,7 +70,7 @@ python scripts/academic_slides.py finish \
 
 新建模式从实际 `target-template.pptx` 打开并删除其内容页，只保留母版、版式、占位符和主题；按角色选择版式并优先填写标题/正文占位符。独立回读比较模板与成品的 master/layout/theme 部件。
 
-编辑/适配模式必须打开实际 `starting-deck.pptx`，支持 `replace_text`、标题、正文、备注和真实图插入。未点名的页不重建。`change-log.json` 记录逐页 XML/备注哈希、原因和状态；`versions/rollback.pptx` 是原起始稿的逐字节副本，`versions/rollback.json` 记录前后版本哈希。
+编辑/适配模式必须打开实际 `starting-deck.pptx`，支持 `replace_text`、标题、正文、备注和真实图插入。未点名的页不重建。full-source 科学文本操作先验证非空、结构正确且页码/引文真实的证据，再允许任何文本变更；局部替换的新文本必须绑定本操作自己的引文，带单位数字不能用其他单位或同页无关引文支撑。每个交付页保留已验证页级证据，最终 plan/content_map claim 与成品正文同步。`change-log.json` 记录逐页 XML/备注哈希、原因和状态；`versions/rollback.pptx` 是原起始稿的逐字节副本，`versions/rollback.json` 记录前后版本哈希。
 
 ```bash
 python scripts/academic_slides.py rollback \
@@ -81,7 +81,7 @@ python scripts/academic_slides.py rollback \
 
 ## 成品独立检查与交付
 
-`finish` 从最终 PPTX 重新打开检查：总页数、逐页标题/备注、数字与源页、证据引文、真实图媒体哈希、主题/版式、文本溢出风险、页面边界和 Open XML 关系完整性。风险估计不是视觉验收。
+`finish` 从最终 PPTX 重新打开检查：总页数、逐页标题/正文 claim/备注、每页证据、证据关联来源中的数字+兼容单位、真实图媒体哈希、正数及总时长一致性、主题/版式、文本溢出风险、页面边界和 Open XML 关系完整性。词法与单位别名回查不是单位换算或科学语义证明，风险估计不是视觉验收。
 
 真实转换优先使用 `soffice`/`libreoffice`，其次使用 Windows 已注册的 `PowerPoint.Application` COM（包括明确标识的 WPS 兼容实现）。导出后重新打开实际 PDF，检查 PDF/PPTX 页数一致，再逐页生成 PNG，并检查每张 PNG 存在、非空且灰度像素非空白；只列出全部验证通过的导出件。没有 PDF/PNG 或任一检查失败时明确保留结构化异常，不写 `complete`。
 

@@ -63,6 +63,23 @@ def main():
     contract_errors = validate(case, result)
     errors.extend(contract_errors)
     checks.append({"check": "output_contract", "passed": not contract_errors})
+    report_checkpoint_path = run / "checkpoints/05_report.json"
+    report_checkpoint = load_json(report_checkpoint_path)
+    if report_checkpoint.get("root_result_sha256") != sha256(run / "result.json"):
+        errors.append("Root result.json hash differs from report checkpoint binding")
+    if report_checkpoint.get("root_report_sha256") != sha256(run / "report.md"):
+        errors.append("Root report.md hash differs from report checkpoint binding")
+    checks.append({"check": "root_result_and_report_checkpoint_binding", "passed": not any("Root result" in e or "Root report" in e for e in errors)})
+    expected_statistics = {"descriptive": results["descriptive"], "inference": results["inference"], "ratio": results.get("ratio"), "structured_results": results["artifacts"]["results"]}
+    for name in ("statistics", "statistical_results", "analysis"):
+        if name in result and result[name] != expected_statistics:
+            errors.append(f"Root result scientific content differs from results.json: {name}")
+    if result.get("uncertainty") != results.get("uncertainty"):
+        errors.append("Root result uncertainty differs from results.json")
+    for name in ("sources", "source_locations"):
+        if name in result and result[name] != results["sources"]:
+            errors.append(f"Root result sources differ from results.json: {name}")
+    checks.append({"check": "root_scientific_content_matches_results", "passed": not any("Root result scientific" in e or "Root result uncertainty" in e or "Root result sources" in e for e in errors)})
     for checkpoint_path in sorted((run / "checkpoints").glob("*.json")):
         checkpoint = load_json(checkpoint_path)
         if not checkpoint.get("valid"):
@@ -116,6 +133,25 @@ def main():
         if recalculated is not None:
             close(inference["statistic"], recalculated.statistic, "inference statistic", errors)
             close(inference["p_value"], recalculated.pvalue, "inference p value", errors)
+        if test in ("student_independent_t", "welch_independent_t"):
+            a, b = arrays
+            na, nb = len(a), len(b)
+            var_a, var_b = np.var(a, ddof=1), np.var(b, ddof=1)
+            alpha = inference["alpha"]
+            if test == "student_independent_t":
+                df = na + nb - 2
+                pooled_variance = ((na - 1) * var_a + (nb - 1) * var_b) / df
+                se = np.sqrt(pooled_variance) * np.sqrt(1 / na + 1 / nb)
+            else:
+                se = np.sqrt(var_a / na + var_b / nb)
+                df = (var_a / na + var_b / nb) ** 2 / ((var_a / na) ** 2 / (na - 1) + (var_b / nb) ** 2 / (nb - 1))
+            difference = np.mean(a) - np.mean(b)
+            expected_ci = difference + np.array([-1, 1]) * stats.t.ppf(1 - alpha / 2, df) * se
+            close(inference["degrees_of_freedom"], df, "independent t degrees of freedom", errors)
+            close(inference["mean_difference"], difference, "independent t mean difference", errors)
+            close(inference["mean_difference_ci95"][0], expected_ci[0], "independent t CI lower", errors)
+            close(inference["mean_difference_ci95"][1], expected_ci[1], "independent t CI upper", errors)
+            checks.append({"check": "student_or_welch_interval_recalculation", "test": test, "degrees_of_freedom": float(df), "standard_error": float(se)})
         for item in inference.get("posthoc_holm", []):
             pair_arrays = [observed.loc[observed[group] == name, "numeric"].to_numpy(float) for name in item["groups"]]
             pairwise = stats.ttest_ind(*pair_arrays, equal_var=False) if item["test"] == "welch_t" else stats.mannwhitneyu(*pair_arrays, alternative="two-sided")
@@ -219,6 +255,18 @@ def main():
             if not path.is_file() or sha256(path) != artifact["sha256"]:
                 errors.append(f"Manifest hash mismatch: {artifact['path']}")
     checks.append({"check": "manifest_hashes", "present": manifest_path.is_file()})
+    resume_manifest_path = run / "resume_manifest.json"
+    if resume_manifest_path.is_file():
+        resume_manifest = load_json(resume_manifest_path)
+        for stage in ("ingest_align", "clean"):
+            if stage not in resume_manifest.get("reused_stages", []):
+                continue
+            directory = "01_ingest_align" if stage == "ingest_align" else "02_clean"
+            checkpoint = load_json(run / f"checkpoints/{directory}.json")
+            for uncertainty in checkpoint.get("provenance", {}).get("cumulative_uncertainties", []):
+                if uncertainty not in results.get("uncertainty", []) or uncertainty not in result.get("uncertainty", []):
+                    errors.append(f"Reused {stage} uncertainty was not preserved: {uncertainty}")
+        checks.append({"check": "reused_stage_uncertainty_provenance", "reused_stages": resume_manifest.get("reused_stages", [])})
     output = {"valid": not errors, "errors": errors, "checks": checks, "scope": "Local synthetic/internal consistency only; not official scoring or a fair A/B comparison."}
     print(json.dumps(output, ensure_ascii=False, indent=2))
     return 0 if not errors else 1

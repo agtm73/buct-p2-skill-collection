@@ -525,21 +525,52 @@ def remove_template_slides(prs: Any) -> None:
         prs.part.drop_rel(r_id)
 
 
-def set_theme_typefaces(shape: Any, role: str = "body", size: float | None = None) -> None:
+def _set_text_property_typefaces(el: Any, role: str, size: float | None) -> None:
     from pptx.oxml.ns import qn
     prefix = "mj" if role == "title" else "mn"
+    if size is not None:
+        el.set("sz", str(int(round(size * 100))))
+    for tag, suffix in (("a:latin", "lt"), ("a:ea", "ea"), ("a:cs", "cs")):
+        child = el.find(qn(tag))
+        if child is None:
+            child = etree.SubElement(el, qn(tag))
+        child.set("typeface", f"+{prefix}-{suffix}")
+    # Explicit source font colors would defeat template theme inheritance.
+    for color_tag in ("a:solidFill", "a:gradFill", "a:pattFill"):
+        for child in list(el.findall(qn(color_tag))):
+            el.remove(child)
+
+
+def set_theme_typefaces(shape: Any, role: str = "body", size: float | None = None) -> None:
+    """Materialize run/paragraph properties before applying declared typography.
+
+    python-pptx commonly creates ``a:r`` without ``a:rPr``.  Merely updating
+    existing properties therefore leaves the requested size/typeface unwritten.
+    Every run/field receives rPr, every paragraph receives defRPr, and empty
+    paragraphs receive endParaRPr so all generated text has explicit properties.
+    """
+    from pptx.oxml.ns import qn
+    paragraphs = shape.element.xpath(".//a:p")
+    for p in paragraphs:
+        ppr = p.find(qn("a:pPr"))
+        if ppr is None:
+            ppr = etree.Element(qn("a:pPr"))
+            p.insert(0, ppr)
+        def_rpr = ppr.find(qn("a:defRPr"))
+        if def_rpr is None:
+            def_rpr = etree.Element(qn("a:defRPr"))
+            ext_lst = ppr.find(qn("a:extLst"))
+            ppr.insert(ppr.index(ext_lst) if ext_lst is not None else len(ppr), def_rpr)
+        runs = list(p.findall(qn("a:r"))) + list(p.findall(qn("a:fld")))
+        for run in runs:
+            rpr = run.find(qn("a:rPr"))
+            if rpr is None:
+                rpr = etree.Element(qn("a:rPr"))
+                run.insert(0, rpr)
+        if not runs and p.find(qn("a:endParaRPr")) is None:
+            etree.SubElement(p, qn("a:endParaRPr"))
     for el in shape.element.xpath(".//a:rPr | .//a:defRPr | .//a:endParaRPr"):
-        if size is not None:
-            el.set("sz", str(int(round(size * 100))))
-        for tag in ("a:latin", "a:ea", "a:cs"):
-            child = el.find(qn(tag))
-            if child is None:
-                child = etree.SubElement(el, qn(tag))
-            child.set("typeface", f"+{prefix}-{tag.split('-')[-1] if '-' in tag else ('lt' if tag == 'a:latin' else tag[-2:])}")
-        # Explicit source font colors would defeat template theme inheritance.
-        for color_tag in ("a:solidFill", "a:gradFill", "a:pattFill"):
-            for child in list(el.findall(qn(color_tag))):
-                el.remove(child)
+        _set_text_property_typefaces(el, role, size)
 
 
 def copy_txbody(source: Any, target: Any, override: str | None, role: str, size: float) -> None:
@@ -659,12 +690,32 @@ class PartCopier:
             return self.memo[key]
         blob = source.blob  # may raise for a missing/corrupt media part
         target = Part(self.partname(source), source.content_type, self.package, blob)
+        # Memoize before descending so cyclic relationship graphs cannot recurse forever.
         self.memo[key] = target
+        rel_id_map: dict[str, str] = {}
         for rel in source.rels.values():
             if rel.is_external:
-                target.relate_to(rel.target_ref, rel.reltype, True)
+                new_rid = target.relate_to(rel.target_ref, rel.reltype, True)
             else:
-                target.relate_to(self.clone(rel.target_part), rel.reltype)
+                new_rid = target.relate_to(self.clone(rel.target_part), rel.reltype)
+            rel_id_map[rel.rId] = new_rid
+        # Relationship IDs are local to each OPC part.  Cloned chart/diagram XML
+        # must use the IDs returned above, not the source part's r:id/r:embed.
+        if rel_id_map and blob.lstrip().startswith(b"<"):
+            try:
+                root = etree.fromstring(blob)
+                changed = False
+                for el in root.iter():
+                    for attr_name, old_rid in list(el.attrib.items()):
+                        qname = etree.QName(attr_name)
+                        if qname.namespace == NS["r"] and old_rid in rel_id_map:
+                            el.set(attr_name, rel_id_map[old_rid])
+                            changed = True
+                if changed:
+                    target._blob = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+            except etree.XMLSyntaxError:
+                # Non-XML payloads can legitimately begin with '<'; leave them intact.
+                pass
         return target
 
 
@@ -756,6 +807,8 @@ def add_footer(slide: Any, prs: Any, spec: dict, number: int, total: int) -> Non
     r.tag = qn("a:fld")
     r.set("type", "slidenum")
     r.set("id", "{00000000-0000-0000-0000-%012d}" % number)
+    # add_textbox ran before this native field was created; materialize its rPr too.
+    set_theme_typefaces(page, "footer", 9)
     # Footer text is intentionally editable; the page number is a native field.
     footer.text_frame.margin_bottom = 0
 
@@ -782,6 +835,22 @@ def object_kind(shape: Any) -> str:
     if getattr(shape, "has_text_frame", False):
         return "text"
     return "native-shape"
+
+
+def normalized_table_cells(table: list[list[Any]]) -> list[list[str]]:
+    columns = max((len(row) for row in table), default=0)
+    return [[str(table[r][c]) if c < len(table[r]) else "" for c in range(columns)]
+            for r in range(len(table))]
+
+
+def table_cells_text(cells: list[list[str]]) -> str:
+    return "\n".join("\t".join(row) for row in cells)
+
+
+def table_cells_sha256(cells: list[list[str]]) -> str:
+    # JSON preserves cell boundaries, including empty cells and embedded newlines.
+    canonical = json.dumps(cells, ensure_ascii=False, separators=(",", ":"))
+    return text_hash(canonical)
 
 
 def object_row(source_shape: Any, output_shape: Any, spec: dict, expected_text: str | None = None) -> dict:
@@ -982,10 +1051,16 @@ def build_deck(ctx: dict, plan: dict, deck_path: Path) -> tuple[dict, list[dict]
                     exceptions.append(issue("CREATE_MIXED_VISUAL_LAYOUT", "Table and images share a generated page; inspect actual render for slot competition", "warning", slide=spec["plan_index"]))
                 rows_n, cols_n = len(table), max(len(r) for r in table)
                 shape = slide.shapes.add_table(rows_n, cols_n, *table_rect)
+                expected_cells = normalized_table_cells(table)
                 for r in range(rows_n):
                     for c in range(cols_n):
-                        shape.table.cell(r, c).text = str(table[r][c]) if c < len(table[r]) else ""
-                object_rows.append(object_row(None, shape, spec, None))
+                        shape.table.cell(r, c).text = expected_cells[r][c]
+                set_theme_typefaces(shape, "body", 14)
+                row = object_row(None, shape, spec, table_cells_text(expected_cells))
+                row["expected_cells"] = expected_cells
+                row["table_text_sha256"] = table_cells_sha256(expected_cells)
+                row["table_hash_basis"] = "workorder create.table; UTF-8 JSON cell matrix"
+                object_rows.append(row)
         add_footer(slide, prs, spec, spec["plan_index"], total)
         add_notes(slide, spec, ctx)
     # Synchronize evidence only after all slot adjustments and table row scaling.
@@ -1145,6 +1220,52 @@ def estimate_overflow(text: str, geometry: list[int] | None, size_pt: float) -> 
     return None
 
 
+def _size_pt(props: Any) -> float | None:
+    if props is None:
+        return None
+    value = props.get("sz")
+    return int(value) / 100 if value and str(value).isdigit() else None
+
+
+def _list_style_size(container: Any, level: int) -> float | None:
+    if container is None:
+        return None
+    values = container.xpath(
+        f"./p:txBody/a:lstStyle/a:lvl{level + 1}pPr/a:defRPr | "
+        f"./a:txBody/a:lstStyle/a:lvl{level + 1}pPr/a:defRPr", namespaces=NS)
+    return _size_pt(values[0]) if values else None
+
+
+def effective_text_sizes(el: Any, key: tuple[str, str], role: str,
+                         layout_phs: dict, master_phs: dict, master_root: Any) -> list[dict]:
+    """Resolve each run's size through actual OOXML paragraph/list inheritance."""
+    rows = []
+    for paragraph in el.xpath(".//a:p", namespaces=NS):
+        ppr = paragraph.find("a:pPr", NS)
+        try:
+            level = int(ppr.get("lvl", "0")) if ppr is not None else 0
+        except ValueError:
+            level = 0
+        para_default = _size_pt(ppr.find("a:defRPr", NS)) if ppr is not None else None
+        shape_default = _list_style_size(el, level)
+        layout_default = _list_style_size(layout_phs.get(key), level) if key != ("", "") else None
+        master_default = _list_style_size(master_phs.get(key), level) if key != ("", "") else None
+        style_name = "titleStyle" if role == "title" else "bodyStyle" if key[1] in {"body", "object"} else "otherStyle"
+        master_style = None
+        if master_root is not None:
+            values = master_root.xpath(f"./p:txStyles/p:{style_name}/a:lvl{level + 1}pPr/a:defRPr", namespaces=NS)
+            master_style = _size_pt(values[0]) if values else None
+        for run in paragraph.xpath("./a:r | ./a:fld", namespaces=NS):
+            direct = _size_pt(run.find("a:rPr", NS))
+            candidates = ((direct, "run_rPr"), (para_default, "paragraph_defRPr"),
+                          (shape_default, "shape_list_style"), (layout_default, "layout_list_style"),
+                          (master_default, "master_list_style"), (master_style, "master_text_style"),
+                          (18.0, "OOXML_default"))
+            value, basis = next((v, source) for v, source in candidates if v is not None)
+            rows.append({"size_pt": value, "basis": basis})
+    return rows
+
+
 def audit_deck(ctx: dict, plan: dict, evidence: dict, deck: Path) -> dict:
     exceptions = []
     slide_rows, broken, theme_rows = [], [], []
@@ -1153,15 +1274,46 @@ def audit_deck(ctx: dict, plan: dict, evidence: dict, deck: Path) -> dict:
         if bad_crc:
             exceptions.append(issue("ZIP_CRC_ERROR", bad_crc, "error"))
         names = set(zf.namelist())
+        relationship_cache: dict[str, dict[str, dict]] = {}
         for name in sorted(n for n in names if n.endswith(".rels")):
             base = part_from_rels_name(name)
-            for rel in rel_targets(zf, base):
+            rows = rel_targets(zf, base)
+            relationship_cache[base] = {r["id"]: r for r in rows}
+            for rel in rows:
                 if not rel["external"] and rel["target"] not in names:
                     broken.append({"part": base, **rel})
                 if rel["external"] and rel["type"] in {"image", "externalData", "oleObject", "package"}:
                     exceptions.append(issue("EXTERNAL_RESOURCE", f"{base}: external {rel['type']} {rel['target']}", "warning"))
         if broken:
             exceptions.append(issue("BROKEN_INTERNAL_RELATIONSHIP", f"{len(broken)} internal relationship targets missing", "error", relationships=broken))
+        # Validate every relationship-namespaced XML attribute, not just the
+        # slide's c:chart reference.  This catches cloned chart r:id/r:embed
+        # values that still point at source-local or nonsequential IDs.
+        xml_relationship_errors = []
+        for part in sorted(n for n in names if n.endswith(".xml")):
+            try:
+                part_root = xml(zf, part)
+            except Exception as exc:
+                exceptions.append(issue("XML_PARSE_ERROR", f"{part}: {exc}", "error", part=part))
+                continue
+            for el in part_root.iter():
+                for attr_name, ref_id in el.attrib.items():
+                    qname = etree.QName(attr_name)
+                    if qname.namespace != NS["r"]:
+                        continue
+                    rel = relationship_cache.get(part, {}).get(ref_id)
+                    if rel is None:
+                        row = {"part": part, "attribute": qname.localname, "id": ref_id,
+                               "reason": "relationship ID is absent from this part's .rels"}
+                        xml_relationship_errors.append(row)
+                        exceptions.append(issue("XML_RELATIONSHIP_REFERENCE_BROKEN",
+                                                f"{part}: r:{qname.localname}={ref_id} does not resolve", "error", **row))
+                    elif not rel["external"] and rel["target"] not in names:
+                        row = {"part": part, "attribute": qname.localname, "id": ref_id,
+                               "reason": "relationship target is absent", "target": rel["target"]}
+                        xml_relationship_errors.append(row)
+                        exceptions.append(issue("XML_RELATIONSHIP_REFERENCE_BROKEN",
+                                                f"{part}: r:{qname.localname}={ref_id} target is absent", "error", **row))
         presentation = "ppt/presentation.xml"
         proot = xml(zf, presentation)
         prels = {r["id"]: r["target"] for r in rel_targets(zf, presentation) if r["type"] == "slide"}
@@ -1191,8 +1343,9 @@ def audit_deck(ctx: dict, plan: dict, evidence: dict, deck: Path) -> dict:
                     key = placeholder_key(el)
                     if key != ("", ""):
                         layout_phs[key] = el
-            if master in names:
-                for el in xml(zf, master).xpath("./p:cSld/p:spTree/*", namespaces=NS):
+            master_root = xml(zf, master) if master in names else None
+            if master_root is not None:
+                for el in master_root.xpath("./p:cSld/p:spTree/*", namespaces=NS):
                     key = placeholder_key(el)
                     if key != ("", ""):
                         master_phs[key] = el
@@ -1228,16 +1381,19 @@ def audit_deck(ctx: dict, plan: dict, evidence: dict, deck: Path) -> dict:
                         severity = "error" if typ in {"table", "picture", "chart"} else "warning"
                         exceptions.append(issue("FOOTER_COLLISION_RISK", f"Slide {index} {name} extends into footer zone", severity, slide=index, shape=name))
                 role = "title" if key[1] in {"title", "ctrTitle"} else "body"
-                size = 28 if role == "title" else 18 if name not in {"BUCT Footer", "BUCT Page Number"} else 9
                 explicit_sizes = [int(v) / 100 for v in el.xpath(".//a:rPr/@sz | .//a:defRPr/@sz | .//a:endParaRPr/@sz", namespaces=NS) if str(v).isdigit()]
-                if explicit_sizes:
-                    size = max(explicit_sizes)
-                    minimum_size = min(explicit_sizes)
-                    threshold = 14 if key[1] in {"body", "object", "title", "ctrTitle"} else 12
-                    if name not in {"BUCT Footer", "BUCT Page Number"} and minimum_size < threshold:
-                        exceptions.append(issue("FONT_SIZE_BELOW_ACCESSIBLE_MINIMUM",
-                                                f"Slide {index} {name}: {minimum_size:g}pt below {threshold}pt policy", "warning",
-                                                slide=index, shape=name, suggestion="Split, adjust slots, or edit content; do not shrink further"))
+                effective = effective_text_sizes(el, key, role, layout_phs, master_phs, master_root)
+                effective_sizes = [row["size_pt"] for row in effective]
+                # Overflow and accessibility use each run's resolved size.  The
+                # 18pt fallback is the OOXML default, not a requested size that
+                # may have failed to be written by the generator.
+                size = max(effective_sizes or explicit_sizes or [18.0])
+                minimum_size = min(effective_sizes or explicit_sizes) if (effective_sizes or explicit_sizes) else size
+                threshold = 14 if key[1] in {"body", "object", "title", "ctrTitle"} else 12
+                if text and name not in {"BUCT Footer", "BUCT Page Number"} and minimum_size < threshold:
+                    exceptions.append(issue("FONT_SIZE_BELOW_ACCESSIBLE_MINIMUM",
+                                            f"Slide {index} {name}: {minimum_size:g}pt below {threshold}pt policy", "warning",
+                                            slide=index, shape=name, suggestion="Split, adjust slots, or edit content; do not shrink further"))
                 if typ == "table":
                     row_count = len(el.xpath(".//a:tr", namespaces=NS))
                     declared_height = sum(int(v) for v in el.xpath(".//a:tr/@h", namespaces=NS) if str(v).isdigit())
@@ -1255,9 +1411,12 @@ def audit_deck(ctx: dict, plan: dict, evidence: dict, deck: Path) -> dict:
                     title_positions.setdefault(layout or "", []).append((index, geometry))
                 shape_rows.append({"id": sid, "name": name, "kind": typ, "text": text, "text_chars": len(text), "geometry": geometry,
                                    "native_page_field": bool(el.xpath(".//a:fld[@type='slidenum']", namespaces=NS)),
-                                   "font_size_pt": {"min": min(explicit_sizes) if explicit_sizes else None,
-                                                    "max": max(explicit_sizes) if explicit_sizes else None,
-                                                    "inherited_estimate": None if explicit_sizes else size},
+                                   "font_size_pt": {"min": min(effective_sizes) if effective_sizes else None,
+                                                    "max": max(effective_sizes) if effective_sizes else None,
+                                                    "explicit_min": min(explicit_sizes) if explicit_sizes else None,
+                                                    "explicit_max": max(explicit_sizes) if explicit_sizes else None,
+                                                    "effective": effective,
+                                                    "inherited_estimate": None if effective_sizes else size},
                                    "placeholder": {"idx": key[0], "type": key[1], "inherited_geometry": geometry is not None and direct_geometry(el) is None}})
                 key_lookup = (index, str(sid))
                 if key_lookup in mapped_object_ids:
@@ -1265,7 +1424,39 @@ def audit_deck(ctx: dict, plan: dict, evidence: dict, deck: Path) -> dict:
                     expected = object_lookup[key_lookup].get("expected_text")
                     if expected is not None and norm_text(expected) != norm_text(text):
                         exceptions.append(issue("SOURCE_TEXT_CHANGED", f"Slide {index} shape {sid} text differs from mapped source", "error", slide=index, shape_id=sid))
-                    ratio = object_lookup[key_lookup].get("aspect_ratio_preserved")
+                    mapped = object_lookup[key_lookup]
+                    spec = plan["slides"][index - 1] if 0 < index <= len(plan.get("slides", [])) else {}
+                    planned_table = (spec.get("create") or {}).get("table") if isinstance(spec.get("create"), dict) else None
+                    if typ == "table" and mapped.get("source_slide") is None and isinstance(planned_table, list) and planned_table:
+                        # Recompute from the workorder-backed plan, not from the
+                        # generated table or its aggregate shape text alone.
+                        expected_cells = normalized_table_cells(planned_table)
+                        actual_cells = [["\n".join(tc.xpath(".//a:t/text()", namespaces=NS))
+                                         for tc in tr.xpath("./a:tc", namespaces=NS)]
+                                        for tr in el.xpath(".//a:tbl/a:tr", namespaces=NS)]
+                        actual_hash = table_cells_sha256(actual_cells)
+                        expected_hash = table_cells_sha256(expected_cells)
+                        shape_rows[-1]["table_text_sha256"] = actual_hash
+                        shape_rows[-1]["expected_table_text_sha256"] = expected_hash
+                        if ((mapped.get("expected_cells") is not None and mapped.get("expected_cells") != expected_cells) or
+                                (mapped.get("table_text_sha256") is not None and mapped.get("table_text_sha256") != expected_hash)):
+                            exceptions.append(issue("EVIDENCE_TABLE_HASH_MISMATCH",
+                                                    f"Slide {index} shape {sid} evidence no longer matches workorder table", "error",
+                                                    slide=index, shape_id=sid, expected_table_text_sha256=expected_hash))
+                        if actual_cells != expected_cells:
+                            differences = []
+                            for rr in range(max(len(actual_cells), len(expected_cells))):
+                                for cc in range(max(len(actual_cells[rr]) if rr < len(actual_cells) else 0,
+                                                    len(expected_cells[rr]) if rr < len(expected_cells) else 0)):
+                                    actual_value = actual_cells[rr][cc] if rr < len(actual_cells) and cc < len(actual_cells[rr]) else None
+                                    expected_value = expected_cells[rr][cc] if rr < len(expected_cells) and cc < len(expected_cells[rr]) else None
+                                    if actual_value != expected_value:
+                                        differences.append({"row": rr, "column": cc, "expected": expected_value, "actual": actual_value})
+                            exceptions.append(issue("TABLE_CELL_TEXT_CHANGED",
+                                                    f"Slide {index} shape {sid} generated table cells differ from workorder", "error",
+                                                    slide=index, shape_id=sid, expected_table_text_sha256=expected_hash,
+                                                    actual_table_text_sha256=actual_hash, cell_differences=differences[:50]))
+                    ratio = mapped.get("aspect_ratio_preserved")
                     if ratio is False:
                         exceptions.append(issue("ASPECT_RATIO_CHANGED", f"Slide {index} {name}", "error", slide=index))
             footer = any(x["name"] == "BUCT Footer" and x["text_chars"] for x in shape_rows)
@@ -1328,7 +1519,9 @@ def audit_deck(ctx: dict, plan: dict, evidence: dict, deck: Path) -> dict:
         maximum, minimum = plan["constraints"].get("max_slides"), plan["constraints"].get("min_slides")
         if maximum is not None and count > maximum or minimum is not None and count < minimum:
             exceptions.append(issue("SLIDE_COUNT_MISMATCH", f"Actual {count}; allowed min={minimum}, max={maximum}", "error"))
-        package = OrderedDict(parts=len(names), broken_relationships=broken, zip_crc_ok=bad_crc is None,
+        package = OrderedDict(parts=len(names), broken_relationships=broken,
+                              xml_relationship_reference_errors=xml_relationship_errors,
+                              zip_crc_ok=bad_crc is None,
                               content_types_present="[Content_Types].xml" in names)
     ok = not any(x["severity"] == "error" for x in exceptions)
     return OrderedDict(
@@ -1336,8 +1529,11 @@ def audit_deck(ctx: dict, plan: dict, evidence: dict, deck: Path) -> dict:
         slide_count=len(slide_rows), slides=slide_rows, themes=theme_rows,
         font_audit={"backend": backend, "detected_font_count": len(available), "required_fonts": sorted(all_fonts), "missing_fonts": missing_fonts},
         contrast_checks=contrast, package=package,
-        audit_scope=["layout→master→theme on every slide", "notes/page count/resources", "editable objects", "footer/page fields",
-                     "title geometry", "estimated text overflow", "picture aspect/crop map", "theme font/contrast"],
+        audit_scope=["layout→master→theme on every slide", "notes/page count/resources",
+                     "all XML relationship-namespaced attribute resolution", "editable objects",
+                     "workorder-backed generated table cell hashes", "footer/page fields",
+                     "title geometry", "effective run typography and estimated text overflow",
+                     "picture aspect/crop map", "theme font/contrast"],
         limitations=["Overflow is a conservative geometry estimate until real renderer inspection.",
                      "Theme color-pair contrast does not replace visual inspection of every run.",
                      "PDF/PNG page and raster checks do not prove semantic scientific correctness."],
@@ -1386,6 +1582,13 @@ def render_deck(deck: Path, out: Path, work: Path, expected_pages: int, no_rende
     render_dir = work / "render"
     render_dir.mkdir(parents=True, exist_ok=True)
     generated = render_dir / (deck.stem + ".pdf")
+    # A renderer is allowed to return 0 without doing work.  Remove only this
+    # invocation's exact stale PDF target; never clear work/output directories.
+    try:
+        generated.unlink()
+    except FileNotFoundError:
+        pass
+    invocation_started_ns = time.time_ns()
     if use_com:
         script = work / "powerpoint-export.ps1"
         script.write_text("""param([Parameter(Mandatory=$true)][string]$Deck,[Parameter(Mandatory=$true)][string]$Pdf)
@@ -1417,9 +1620,15 @@ try {
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     except Exception as exc:
         return OrderedDict(status="FAIL", render_passed=False, renderer=renderer_name, reason=clean_log(exc), pdf=None, pngs=[])
-    if proc.returncode != 0 or not generated.exists() or generated.stat().st_size == 0:
+    generated_stat = generated.stat() if generated.exists() else None
+    fresh_pdf = bool(generated_stat and generated_stat.st_size > 0 and
+                     generated_stat.st_mtime_ns + 2_000_000_000 >= invocation_started_ns)
+    if proc.returncode != 0 or not fresh_pdf:
+        reason = proc.stderr or proc.stdout or "PDF not generated"
+        if proc.returncode == 0 and generated.exists() and not fresh_pdf:
+            reason = "Renderer did not produce a fresh nonempty PDF for this invocation"
         return OrderedDict(status="FAIL", render_passed=False, renderer=renderer_name,
-                           reason=clean_log(proc.stderr or proc.stdout or "PDF not generated"), pdf=None, pngs=[])
+                           reason=clean_log(reason), pdf=None, pngs=[])
     pdf = out / "presentation.pdf"
     shutil.copyfile(generated, pdf)
     preview_dir = out / "previews"
@@ -1486,6 +1695,17 @@ def contract_result(ctx: dict, status: str, out: Path, deck: Path | None, eviden
     if render and render.get("pdf"):
         previews.append(render["pdf"])
     previews.extend("previews/" + p if not str(p).startswith("previews/") else p for p in (render.get("pngs") if render else []))
+    source_files = list((ctx.get("input_manifest") or {}).get("files", []))
+    sources = OrderedDict(
+        template=ctx["template"].name,
+        starting_deck=ctx["starting"].name if ctx["starting"] else None,
+        material="material.json" if ctx["material_path"].exists() else None,
+        workorder="artifacts/slide-workorder.json" if ctx["workorder_path"].exists() else None,
+        source_content=[f for f in source_files if f.get("role") == "source_content"],
+        paper_pdfs=[f for f in source_files if f.get("role") == "paper_pdf"],
+        create_images=[f for f in source_files if f.get("role") == "create_image"],
+        files=source_files,
+    )
     known = OrderedDict(
         case_id=case["case_id"], status=status,
         editable_source=deck.name if deck and deck.exists() else None,
@@ -1504,9 +1724,7 @@ def contract_result(ctx: dict, status: str, out: Path, deck: Path | None, eviden
                       else ([] if render else ["Real rendering was not reached"]))),
         changes="change-log.json", change_log="change-log.json", versions="version-manifest.json",
         render=render or {"status": "SKIP", "render_passed": False, "reason": "not reached"},
-        sources=OrderedDict(template=ctx["template"].name, starting_deck=ctx["starting"].name if ctx["starting"] else None,
-                            material="material.json" if ctx["material_path"].exists() else None,
-                            workorder="artifacts/slide-workorder.json" if ctx["workorder_path"].exists() else None),
+        sources=sources,
     )
     result = OrderedDict()
     # Contract fields appear verbatim and first; standard extras follow.
@@ -1539,15 +1757,83 @@ def contract_result(ctx: dict, status: str, out: Path, deck: Path | None, eviden
     return result
 
 
-def input_manifest(ctx: dict) -> dict:
-    paths = [ctx["case_path"], ctx["template"]]
+def safe_source_id(path: Path, inp: Path, digest: str) -> str:
+    try:
+        return path.resolve().relative_to(inp.resolve()).as_posix()
+    except ValueError:
+        # Do not disclose absolute/user-specific paths in result artifacts.
+        return f"external/{digest[:12]}/{path.name}"
+
+
+def referenced_source_paths(ctx: dict, plan: dict | None = None) -> list[tuple[Path, str, str]]:
+    """Find existing local source-content, paper PDF, and create-image references."""
+    inp = ctx["input"]
+    documents = [("material", ctx.get("material")), ("workorder", ctx.get("workorder")), ("case", ctx.get("case"))]
+    if plan is not None:
+        documents.append(("plan", plan.get("slides", [])))
+    found: OrderedDict[str, tuple[Path, str, str]] = OrderedDict()
+    image_ext = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".svg"}
+    text_ext = {".md", ".markdown", ".txt"}
+
+    def visit(value: Any, pointer: str) -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                visit(child, f"{pointer}.{key}")
+        elif isinstance(value, list):
+            for i, child in enumerate(value):
+                visit(child, f"{pointer}[{i}]")
+        elif isinstance(value, str) and value.strip() and "://" not in value:
+            suffix = Path(value.strip()).suffix.lower()
+            if suffix == ".pdf":
+                kind = "paper_pdf"
+            elif suffix in image_ext:
+                kind = "create_image"
+            elif suffix in text_ext and norm_key(pointer) in {
+                    "sourcecontent", "contentpath", "textpath", "sourcefile", "sourcepath",
+                    "papercontent", "researchcontent"}:
+                kind = "source_content"
+            else:
+                return
+            path = resolve_path(value, [inp, inp / "artifacts"])
+            if path is None or not path.is_file():
+                return
+            key = str(path.resolve())
+            # Retain the first deterministic JSON pointer for a deduplicated file.
+            found.setdefault(key, (path, pointer, kind))
+
+    for label, document in documents:
+        visit(document, label)
+    return list(found.values())
+
+
+def input_manifest(ctx: dict, plan: dict | None = None) -> dict:
+    core = [(ctx["case_path"], "case"), (ctx["template"], "template")]
     if ctx["starting"]:
-        paths.append(ctx["starting"])
-    for p in (ctx["material_path"], ctx["workorder_path"]):
-        if p.exists():
-            paths.append(p)
-    return OrderedDict(schema=SCHEMA + "/inputs", case_id=ctx["case"]["case_id"],
-                       files=[{"name": p.name, "sha256": sha256(p), "bytes": p.stat().st_size} for p in paths])
+        core.append((ctx["starting"], "starting_deck"))
+    for path, role in ((ctx["material_path"], "material"), (ctx["workorder_path"], "workorder")):
+        if path.exists():
+            core.append((path, role))
+    entries: OrderedDict[str, dict] = OrderedDict()
+    for path, role in core:
+        digest = sha256(path)
+        source_id = safe_source_id(path, ctx["input"], digest)
+        entries[str(path.resolve())] = OrderedDict(
+            name=path.name, source_id=source_id, path=source_id, role=role,
+            sha256=digest, bytes=path.stat().st_size)
+    for path, pointer, role in referenced_source_paths(ctx, plan):
+        key = str(path.resolve())
+        digest = sha256(path)
+        if key in entries:
+            entries[key].setdefault("also_referenced_as", []).append(pointer)
+            continue
+        source_id = safe_source_id(path, ctx["input"], digest)
+        entries[key] = OrderedDict(
+            name=path.name, source_id=source_id, path=source_id, role=role,
+            reference=pointer, sha256=digest, bytes=path.stat().st_size)
+    manifest = OrderedDict(schema=SCHEMA + "/inputs", case_id=ctx["case"]["case_id"],
+                           files=list(entries.values()))
+    ctx["input_manifest"] = manifest
+    return manifest
 
 
 def failure_context(args: argparse.Namespace) -> dict | None:
@@ -1586,7 +1872,7 @@ def stage_plan(args: argparse.Namespace) -> int:
     ctx = load_inputs(args)
     plan = make_plan(ctx)
     write_json(work / "content-plan.json", plan)
-    write_json(work / "input-manifest.json", input_manifest(ctx))
+    write_json(work / "input-manifest.json", input_manifest(ctx, plan))
     print(f"plan: {len(plan['slides'])} slides -> {work / 'content-plan.json'}", file=sys.stderr)
     return 2 if any(x.get("severity") == "error" for x in plan["exceptions"]) else 0
 
@@ -1614,8 +1900,6 @@ def stage_run(args: argparse.Namespace) -> int:
         # Early honest result: even interruption leaves contract-shaped state.
         initial = []
         write_json(out / "result.json", contract_result(ctx, "running", out, None, None, None, None, initial, work))
-        manifest = input_manifest(ctx)
-        write_json(work / "input-manifest.json", manifest)
         edited_plan = bool(args.plan or args.reuse_plan)
         if args.plan:
             plan = read_json(Path(args.plan).expanduser())
@@ -1626,6 +1910,10 @@ def stage_run(args: argparse.Namespace) -> int:
         if edited_plan:
             validate_edited_plan(ctx, plan)
         write_json(work / "content-plan.json", plan)
+        # Include images introduced by a reviewed create-mode plan as well as
+        # source files referenced directly by material/case/workorder.
+        manifest = input_manifest(ctx, plan)
+        write_json(work / "input-manifest.json", manifest)
         evidence, build_exceptions = build_deck(ctx, plan, deck)
         write_json(out / "evidence-map.json", evidence)
         audit = audit_deck(ctx, plan, evidence, deck)

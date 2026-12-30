@@ -59,7 +59,7 @@ starting-deck.pptx（edit/adapt 必需）
 
 ## 局部编辑与回退
 
-`operations[]` 支持指定页的文本替换、标题、正文、备注和真实图插入；格式见 `references/plan-schema.md`。编辑直接打开实际起始稿，不重建未点名页面。找不到文字、无槽位或未知操作会进入 `exceptions`，不能静默报成功。
+`operations[]` 支持指定页的文本替换、标题、正文、备注和真实图插入；格式见 `references/plan-schema.md`。编辑直接打开实际起始稿，不重建未点名页面。full-source 科学文本操作会在任何文本变更前拒绝缺失、空、畸形、未回查或与新替换文本/数字单位不绑定的证据。每个交付页都必须有页级证据；仅保留起始稿内容的页面使用 `type=source_only` 回查原起始稿，不伪造论文页码。找不到文字、无槽位或未知操作会进入 `exceptions`，不能静默报成功。
 
 ```bash
 python scripts/academic_slides.py rollback \
@@ -78,7 +78,7 @@ python scripts/academic_slides.py verify \
   --out /app/work/independent-verification.json
 ```
 
-检查页数、备注、页级引文、可见数字、图片媒体哈希、模板 master/layout/theme、几何溢出风险、Open XML 解析和关系目标。独立检查发现 error 返回 1。数值 token 回查不等于科学语义审查，溢出估计不等于视觉验收。
+检查页数、备注、逐页证据、证据关联来源中的可见数字+兼容单位、图片媒体哈希、模板 master/layout/theme、几何溢出风险、Open XML 解析和关系目标。编辑稿的 `content_map.claim` 从最终 PPTX 正文回读，42%→55% 一类修改不会保留旧 claim；`time_seconds` 必须为正数且总和等于原始请求 `time_minutes`。独立检查发现 error 返回 1。数值/引文词法回查不等于科学语义审查，溢出估计不等于视觉验收。
 
 ## 输出
 
@@ -97,12 +97,12 @@ python scripts/academic_slides.py verify \
 
 ## 本地合成验证
 
-当前 WPS COM 回归记录位于任务 `work/VALIDATION_WPS.md`，机器记录位于 `work/main_audit_wps_20261230_02/validation-results.json`。在保留既有科学、编辑、回退与故障注入断言的基础上，实测自动检测到的实际后端为 **WPS Office**：新建 6 页、编辑 4 页均导出真实 PDF 和逐页非空白 PNG，编辑稿在其余条件满足时为 `complete`；故意保留的未知契约字段仍使新建稿为 `partial`。代表页已用图像读取工具目检，范围与限制见该记录。历史基线 `work/run-05/` 的 **80/80** 与当时“无 LibreOffice、渲染 SKIP”结论仍原样保留于 `work/VALIDATION.md`，未改写旧证据。本地合成验证不代表官方案例、隐藏案例、公平 A/B 或平台分数。
+当前 focused v2 全量回归为 **122/122**，记录位于任务 `work/VALIDATION_V2.md`，机器记录位于 `work/v2_fixes_20261230_02/validation-results.json`。在既有科学、编辑、回退与故障注入断言上，新增证据变更前拒绝、替换自身引文绑定、数字+单位/关联页、编辑逐页证据与最终 claim 同步、source-only 类型和时间校正负例。实测自动检测到的实际后端为 **WPS Office**：新建 6 页、编辑 4 页均导出真实 PDF 和逐页非空白 PNG，编辑稿在其余条件满足时为 `complete`；故意保留的未知契约字段仍使新建稿为 `partial`。历史 WPS **87/87** 和更早 `work/run-05/` 的 **80/80** 记录分别保留于 `work/VALIDATION_WPS.md`、`work/VALIDATION.md`，未改写旧证据。本地合成验证不代表官方案例、隐藏案例、公平 A/B 或平台分数。
 
 ## 已知边界
 
 - 首版自动草稿只提供候选主线，Agent 必须按原文校正标题和叙事，不能把草稿直接视为高质量终稿。
 - 复杂 SmartArt、动画、第三方 OLE 的局部编辑不在保证范围内；不支持的操作会明确降级。
 - PDF 区域裁切保留真实像素，但多栏论文的自动区域可能包含邻近正文；Agent 应根据页图检查并在不确定时降级。
-- 数字检查防止未出现或取整的数值，但不能独立证明单位语境和因果解释；讲稿与页面质量仍需 Agent 复核。
+- 数字检查保留数值+单位并限定到证据关联页/起始稿页，可拒绝以 55% 支撑 55 GPa；但只做词法和单位别名匹配，不自动换算，也不能独立证明测量对象、因果解释或科学语义。替换必须在自己的引文中出现，仍不证明该引文足以支撑整段叙事；讲稿与页面质量需 Agent 复核。
 - 没有真实渲染器时不声称视觉验收通过。本地合成验证不代表官方案例、隐藏案例、公平 A/B 或平台分数。

@@ -76,9 +76,11 @@ def jsonable(value):
         value = float(value)
     if isinstance(value, float):
         if not np.isfinite(value):
-            return None
+            raise PipelineError("non_finite_numeric", "A non-finite numeric result cannot be serialized or concealed as null")
         return float(value)
     if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise PipelineError("non_finite_numeric", "A non-finite decimal result cannot be serialized")
         return format(value, "f")
     if isinstance(value, Path):
         return str(value)
@@ -306,10 +308,16 @@ class Runner:
                 return None
         if stage == "report":
             try:
-                old_result = load_json(self.resume_from / "result.json")
+                result_path = self.resume_from / "result.json"
+                old_result = load_json(result_path)
                 old_report = self.resume_from / "report.md"
                 staged_report = self.resume_from / "stages" / DIRS[stage] / "report.md"
-                if old_result.get("provisional") or validate(self.case, old_result) or not old_report.is_file() or sha256(old_report) != sha256(staged_report):
+                root_result_hash = checkpoint.get("root_result_sha256")
+                root_report_hash = checkpoint.get("root_report_sha256")
+                if (old_result.get("provisional") or validate(self.case, old_result)
+                        or not root_result_hash or sha256(result_path) != root_result_hash
+                        or not root_report_hash or not old_report.is_file() or sha256(old_report) != root_report_hash
+                        or sha256(old_report) != sha256(staged_report)):
                     return None
             except Exception:
                 return None
@@ -327,6 +335,7 @@ class Runner:
             shutil.copytree(source_dir, target_dir)
             shutil.copy2(self.resume_from / "checkpoints" / f"{DIRS[stage]}.json", self.checkpoint_path(stage))
             self.checkpoints[stage] = checkpoint
+            self.uncertainties = list(checkpoint.get("provenance", {}).get("cumulative_uncertainties", self.uncertainties))
             self.reused.append(stage)
         if len(self.reused) == len(STAGES):
             shutil.copyfile(self.resume_from / "report.md", self.output / "report.md")
@@ -360,6 +369,7 @@ class Runner:
             "rows": rows,
             "rules": rules,
             "summary": summary or {},
+            "provenance": {"cumulative_uncertainties": sorted(set(self.uncertainties))},
         }
         save_json(self.checkpoint_path(stage), checkpoint)
         self.checkpoints[stage] = checkpoint
@@ -453,12 +463,16 @@ class Runner:
                         number = Decimal(value)
                     except InvalidOperation:
                         raise PipelineError("type_error", f"Source {source['name']} row {index + 2}, column {raw_name}: {raw!r} is not {kind}", "ingest_align")
+                    if not number.is_finite():
+                        raise PipelineError("non_finite_numeric", f"Source {source['name']} row {index + 2}, column {raw_name}: {raw!r} is non-finite; numeric inputs must be finite", "ingest_align")
                     if kind == "integer" and number != number.to_integral_value():
                         raise PipelineError("type_error", f"Source {source['name']} row {index + 2}, column {raw_name}: {raw!r} is not an integer", "ingest_align")
                     unit = rule.get("unit")
                     if unit:
                         scale = Decimal(str(unit.get("scale", "1")))
                         offset = Decimal(str(unit.get("offset", "0")))
+                        if not scale.is_finite() or not offset.is_finite():
+                            raise PipelineError("non_finite_numeric", f"Unit scale/offset must be finite for {name}", "ingest_align")
                         if scale == 0:
                             raise PipelineError("invalid_config", f"Unit scale is zero for {name}", "ingest_align")
                         original = number
@@ -583,6 +597,8 @@ class Runner:
             bad_numeric = frame[field].ne("") & numeric.isna()
             if bad_numeric.any():
                 raise PipelineError("type_error", f"Numeric cleaning field {field} contains invalid values", stage)
+            if (numeric.notna() & ~np.isfinite(numeric)).any():
+                raise PipelineError("non_finite_numeric", f"Numeric cleaning field {field} contains NaN or infinity", stage)
             masks = []
             if "valid_min" in rule:
                 masks.append(numeric < float(rule["valid_min"]))
@@ -691,6 +707,8 @@ class Runner:
         numeric = pd.to_numeric(frame[value].replace("", np.nan), errors="coerce")
         if (frame[value].ne("") & numeric.isna()).any():
             raise PipelineError("type_error", f"Analysis value {value} contains non-numeric data", "analyze")
+        if (numeric.notna() & ~np.isfinite(numeric)).any():
+            raise PipelineError("non_finite_numeric", f"Analysis value {value} contains NaN or infinity; strict analysis requires finite numeric input", "analyze")
         valid = numeric.notna()
         if group:
             valid &= frame[group].ne("")
@@ -782,19 +800,20 @@ class Runner:
                         equal = method == "student_t"
                         result = stats.ttest_ind(a, b, equal_var=equal)
                         difference = float(np.mean(a) - np.mean(b))
-                        se = float(np.sqrt(np.var(a, ddof=1) / len(a) + np.var(b, ddof=1) / len(b)))
-                        if se == 0:
-                            ci = [difference, difference]
-                            df = len(a) + len(b) - 2
-                        elif equal:
-                            df = len(a) + len(b) - 2
-                            ci = (difference + np.array([-1, 1]) * stats.t.ppf(1-alpha/2, df) * se).tolist()
+                        na, nb = len(a), len(b)
+                        var_a, var_b = float(np.var(a, ddof=1)), float(np.var(b, ddof=1))
+                        pooled_sd = np.sqrt(((na-1)*var_a+(nb-1)*var_b)/(na+nb-2))
+                        if equal:
+                            # Student's equal-variance interval uses the pooled SD,
+                            # not Welch's separate-variance standard error.
+                            df = na + nb - 2
+                            se = float(pooled_sd * np.sqrt(1/na + 1/nb))
                         else:
-                            df = float((np.var(a, ddof=1)/len(a) + np.var(b, ddof=1)/len(b))**2 / ((np.var(a, ddof=1)/len(a))**2/(len(a)-1) + (np.var(b, ddof=1)/len(b))**2/(len(b)-1)))
-                            ci = (difference + np.array([-1, 1]) * stats.t.ppf(1-alpha/2, df) * se).tolist()
-                        pooled_sd = np.sqrt(((len(a)-1)*np.var(a, ddof=1)+(len(b)-1)*np.var(b, ddof=1))/(len(a)+len(b)-2))
+                            se = float(np.sqrt(var_a/na + var_b/nb))
+                            df = float((var_a/na + var_b/nb)**2 / ((var_a/na)**2/(na-1) + (var_b/nb)**2/(nb-1)))
+                        ci = (difference + np.array([-1, 1]) * stats.t.ppf(1-alpha/2, df) * se).tolist()
                         effect = float(difference / pooled_sd) if pooled_sd > 0 else None
-                        inference = p_record("student_independent_t" if equal else "welch_independent_t", result.statistic, result.pvalue, groups=groups, n=[len(a), len(b)], degrees_of_freedom=df, mean_difference=difference, mean_difference_ci95=ci, effect_size={"name": "Cohen d (pooled SD)", "value": effect})
+                        inference = p_record("student_independent_t" if equal else "welch_independent_t", result.statistic, result.pvalue, groups=groups, n=[na, nb], degrees_of_freedom=df, mean_difference=difference, mean_difference_ci95=ci, effect_size={"name": "Cohen d (pooled SD)", "value": effect})
                     elif method == "mann_whitney":
                         result = stats.mannwhitneyu(a, b, alternative="two-sided", method="auto")
                         effect = float(2 * result.statistic / (len(a)*len(b)) - 1)
@@ -860,8 +879,12 @@ class Runner:
             numerator, denominator = ratio.get("numerator"), ratio.get("denominator")
             if numerator not in frame or denominator not in frame:
                 raise PipelineError("missing_column", "Ratio numerator/denominator absent", stage)
-            num = pd.to_numeric(frame[numerator].replace("", np.nan), errors="coerce").dropna()
-            den = pd.to_numeric(frame[denominator].replace("", np.nan), errors="coerce").dropna()
+            num = pd.to_numeric(frame[numerator].replace("", np.nan), errors="coerce")
+            den = pd.to_numeric(frame[denominator].replace("", np.nan), errors="coerce")
+            if (num.notna() & ~np.isfinite(num)).any() or (den.notna() & ~np.isfinite(den)).any():
+                raise PipelineError("non_finite_numeric", f"Ratio {ratio.get('name', 'ratio')} contains NaN or infinity", stage)
+            num = num.dropna()
+            den = den.dropna()
             aggregation = ratio.get("aggregation", "mean")
             den_value = float(den.mean() if aggregation == "mean" else den.sum())
             num_value = float(num.mean() if aggregation == "mean" else num.sum())
@@ -1018,11 +1041,26 @@ class Runner:
         return "\n".join(lines)
 
     def checkpoint_summaries(self):
-        return [{"stage": stage, "status": cp["status"], "checkpoint": f"checkpoints/{DIRS[stage]}.json", "sha256": sha256(self.checkpoint_path(stage)), "rows": cp.get("rows")} for stage, cp in self.checkpoints.items()]
+        summaries = []
+        for stage, cp in self.checkpoints.items():
+            entry = {"stage": stage, "status": cp["status"], "checkpoint": f"checkpoints/{DIRS[stage]}.json", "rows": cp.get("rows")}
+            if stage == "report":
+                # The report checkpoint hashes result.json, so putting its mutable
+                # file hash back into result.json would be circular. Expose a stable
+                # content digest without the two root bindings; manifest.json binds
+                # the final checkpoint bytes.
+                content = {k: v for k, v in cp.items() if k not in ("root_result_sha256", "root_report_sha256")}
+                entry["sha256"] = digest_text(content)
+                entry["hash_scope"] = "canonical checkpoint content excluding root bindings; final file bytes are bound by manifest.json"
+            else:
+                entry["sha256"] = sha256(self.checkpoint_path(stage))
+            summaries.append(entry)
+        return summaries
 
     def write_provisional_result(self, status, uncertainties, failure=None):
         if not self.case:
             return
+        uncertainties = sorted(set(self.uncertainties + uncertainties))
         template = build_template(self.case)
         context = {
             "case_id": self.case["case_id"], "status": status, "run_status": status,
@@ -1124,6 +1162,10 @@ class Runner:
             errors = validate(self.case, final)
             if errors:
                 raise PipelineError("contract_error", "; ".join(errors), "report")
+            report_checkpoint = self.checkpoints["report"]
+            report_checkpoint["root_result_sha256"] = sha256(result_path)
+            report_checkpoint["root_report_sha256"] = sha256(self.output / "report.md")
+            save_json(self.checkpoint_path("report"), report_checkpoint)
             manifest = {"pipeline_version": PIPELINE_VERSION, "case_id": self.case["case_id"], "status": self.status, "environment": self.environment, "reused_stages": self.reused, "executed_stages": self.executed, "artifacts": [artifact_record(self.output, p) for p in sorted(self.output.rglob("*")) if p.is_file() and p.name != "manifest.json" and not p.name.endswith(".tmp")]}
             save_json(self.output / "manifest.json", manifest)
             print(json.dumps({"status": self.status, "output": str(self.output), "result": str(result_path), "reused_stages": self.reused, "executed_stages": self.executed}, ensure_ascii=False))

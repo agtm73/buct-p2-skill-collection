@@ -19,6 +19,8 @@ python scripts/academic_slides.py run --input-root /input --work /app/work --out
 
 ## 好效果
 
-当前本地合成回归记录见 `work/VALIDATION_WPS.md` 与 `work/main_audit_wps_20261230_02/validation-results.json`。验证采用程序生成的最小合成论文 PDF、带可识别 master/theme 的模板和四页起始 PPTX，保留并覆盖新建与局部编辑、真实 PDF 图插入及媒体哈希、原生可编辑 chart 与工作簿、备注回读、数字和引文回查、页数约束、逐页 diff、未改页保持、逐字节回退、动态契约、文本源缺图、缺模板、无源编辑拒绝、显式 fake renderer 故障、fatal finish、重复运行确定性和输出冲突非零退出；新增 Windows COM 自动回退、WPS 实际后端标识、真实 PDF 与逐页非空白 PNG 检查。新建 6 页和编辑 4 页均实测导出，编辑稿为 `complete`，含故意未知契约字段的新建稿保持 `partial`。历史 80/80 基线仍见 `work/VALIDATION.md`，未被改写。
+当前 focused v2 全量本地合成回归记录见 `work/VALIDATION_V2.md` 与 `work/v2_fixes_20261230_02/validation-results.json`，最终 **122/122 项通过，0 项失败**。验证采用程序生成的最小合成论文 PDF、带可识别 master/theme 的模板和四页起始 PPTX，覆盖新建与局部编辑、真实 PDF 图插入及媒体哈希、原生可编辑 chart 与工作簿、备注回读、页数约束、逐页 diff、未改页保持、逐字节回退、动态契约、文本源缺图、缺模板、显式 fake renderer 故障、fatal finish、重复运行确定性和输出冲突非零退出。v2 新增空/畸形/未核验证据在文本变更前拒绝、同页无关引文与单位不匹配替换拒绝、证据关联页的数字+单位检查、每个交付编辑页的页级证据、最终正文与 `content_map.claim` 同步、source-only 显式类型，以及非法/非正数/总时长不一致的结构化 partial 回归。
 
-这些只证明本地合成软件行为，不是三个官方案例或隐藏案例结果，不是基础 Agent 对照、公平 A/B 或官方分数。本机未发现 LibreOffice/soffice，已实测 COM 回退的真实实现为 WPS Office，并明确记录该身份；这不等于 Microsoft PowerPoint 或 LibreOffice 的兼容性证明。代表页目检不扩展为全平台、全字体或复杂对象保证；没有真实渲染器时仍为 SKIP，科学叙事质量、复杂模板和字体替换仍需在目标环境复核。
+本机未发现 LibreOffice/soffice，最终实测 COM 回退的真实实现为 **WPS Office**。新建 6 页和编辑 4 页均真实导出 PDF 与逐页非空白 PNG，编辑稿为 `complete`，含故意未知契约字段的新建稿保持 `partial`；显式 WPS 的文本源缺图稿也真实渲染但保持 `partial`。历史 WPS 87/87 与更早 80/80 记录分别保留在 `work/VALIDATION_WPS.md`、`work/VALIDATION.md`，未改写为当前结果。
+
+这些只证明本地合成软件行为，不是三个官方案例或隐藏案例结果，不是基础 Agent 对照、公平 A/B 或官方分数，也不等于 Microsoft PowerPoint 或 LibreOffice 的兼容性证明。数字+单位及替换—引文绑定是确定性词法/页码检查，不证明因果、测量对象或科学语义；单位别名兼容不等于自动单位换算。source-only 只追溯起始稿，不伪装成论文支持。代表页目检不扩展为全平台、全字体或复杂对象保证；没有真实渲染器时仍为 SKIP，科学叙事质量、复杂模板和字体替换仍需在目标环境复核。
