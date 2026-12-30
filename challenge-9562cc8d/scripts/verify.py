@@ -22,6 +22,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from result_contract import iter_fields, validate as validate_result_contract
+
+VERSION = "2.0.0"
 DEFAULT_MISSING = {"": "blank", "NA": "not_available", "N/A": "not_available", "NaN": "not_a_number", "null": "null"}
 TOL = 1.5
 
@@ -102,6 +105,29 @@ def is_missing(value, tokens):
     return any(text.casefold() == token.casefold() for token in tokens)
 
 
+def independent_types(rows, config):
+    """Infer source roles independently, with explicit column_types winning."""
+    tokens = dict(DEFAULT_MISSING); tokens.update(config.get("missing_tokens", {}))
+    explicit = config.get("column_types", {})
+    fields = []
+    for row in rows:
+        for field in row:
+            if not field.startswith("__") and field not in fields: fields.append(field)
+    result = {}
+    for field in fields:
+        if field in explicit:
+            result[field] = explicit[field]
+            continue
+        values = [row.get(field, "") for row in rows if not is_missing(row.get(field, ""), tokens) and str(row.get(field, "")).strip()]
+        if not values:
+            result[field] = "categorical"
+            continue
+        numeric_ratio = sum(number(value) is not None for value in values) / len(values)
+        date_ratio = sum(dt_number(value) is not None for value in values) / len(values)
+        result[field] = "numeric" if numeric_ratio >= 0.9 else "datetime" if date_ratio >= 0.9 else "categorical"
+    return result
+
+
 def independent_long_rows(fields, records, config, mapping):
     tokens = dict(DEFAULT_MISSING); tokens.update(config.get("missing_tokens", {}))
     policy = config.get("duplicate_policy", "keep")
@@ -126,7 +152,11 @@ def independent_long_rows(fields, records, config, mapping):
     else:
         long_rows = [dict(row) for row in records]
     x = mapping["source"].get("x_field"); y = mapping["source"].get("value_field"); group = mapping["source"].get("group_field")
+    color = mapping["source"].get("color_field")
+    types = independent_types(long_rows, config)
     required = [field for field in (x, y, group) if field]
+    if color and mapping["source"].get("color_type") == "numeric" and color not in required:
+        required.append(color)
     result = []
     for row in long_rows:
         if row["__source_row"] in excluded: continue
@@ -134,7 +164,7 @@ def independent_long_rows(fields, records, config, mapping):
         for field in required:
             value = row.get(field)
             if is_missing(value, tokens): keep = False; continue
-            if field == y or (field == x and mapping["axes"][0]["x_type"] == "numeric"):
+            if field == y or (field == x and mapping["axes"][0]["x_type"] == "numeric") or (field == color and mapping["source"].get("color_type") == "numeric"):
                 if number(value) is None: keep = False
             if field == x and mapping["axes"][0]["x_type"] == "datetime":
                 if dt_number(value) is None: keep = False
@@ -146,8 +176,26 @@ def independent_long_rows(fields, records, config, mapping):
                 passed = left is not None and right is not None and {"gt": left > right, "ge": left >= right, "lt": left < right, "le": left <= right}[op]
             if not passed: keep = False
         if keep: result.append(row)
+    explicit_outliers = config.get("outlier_fields")
+    if explicit_outliers is not None:
+        if not isinstance(explicit_outliers, list) or any(not isinstance(field, str) or not field for field in explicit_outliers):
+            raise ValueError("outlier_fields must be a list of non-empty column names")
+        for field in explicit_outliers:
+            if types.get(field) != "numeric": raise ValueError("explicit outlier field is not numeric: " + field)
+        fields_to_check = list(dict.fromkeys(explicit_outliers))
+    else:
+        # Role-based defaults only: y, numeric x, and numeric color. Unrelated
+        # numeric columns must not silently enter either cleaning or IQR.
+        default_outliers = {y}
+        if x and mapping["axes"][0]["x_type"] == "numeric" and types.get(x) == "numeric": default_outliers.add(x)
+        if color and mapping["source"].get("color_type") == "numeric" and types.get(color) == "numeric": default_outliers.add(color)
+        fields_to_check = sorted(default_outliers)
+    serialized_fields = mapping.get("cleaning", {}).get("outlier_fields")
+    if serialized_fields is not None and list(serialized_fields) != fields_to_check:
+        raise ValueError("resolved outlier fields differ from independent role semantics: %r != %r" % (serialized_fields, fields_to_check))
     if config.get("outlier_policy") == "exclude":
-        fields_to_check = config.get("outlier_fields") or sorted({y} | ({x} if mapping["axes"][0]["x_type"] == "numeric" else set()))
+        # Same sequential exclusion semantics as the generator: later bounds
+        # are computed only from rows still eligible after earlier fields.
         for field in fields_to_check:
             values = sorted(number(row.get(field)) for row in result if number(row.get(field)) is not None)
             if len(values) < 4: continue
@@ -237,6 +285,17 @@ def verify_statistics(report, mapping, config, rows):
                 passed = passed and close(mark.get("error_lower"), expected-lower) and close(mark.get("error_upper"), expected+upper)
             add_check(report, "source_statistics:" + mark["svg_id"], passed, {"expected_center": expected, "mapped_center": mark.get("statistic"), "n": len(values), "source_rows": mark["source_rows"]})
             verified += 1
+        elif role == "box" and intent in ("comparison", "distribution"):
+            if not identity or identity["x"] is None:
+                add_check(report, "box_source_identity", False, mark); continue
+            values = [number(row.get(y_field)) for row in identity["members"]]
+            if not values or any(value is None for value in values):
+                add_check(report, "box_numeric_values", False, mark["svg_id"]); continue
+            ordered = sorted(values)
+            expected = {"n": len(values), "min": ordered[0], "q1": quantile(ordered, 0.25), "median": quantile(ordered, 0.5), "q3": quantile(ordered, 0.75), "max": ordered[-1]}
+            passed = mark.get("n") == len(values) and all(close(mark.get(key), value) for key, value in expected.items() if key != "n")
+            add_check(report, "box_source_statistics:" + mark["svg_id"], passed, {"expected": expected, "mapped": {key: mark.get(key) for key in expected}, "source_rows": mark["source_rows"], "x": identity["x"], "group": identity["group"]})
+            verified += 1
         elif role == "raw_point" and identity:
             expected = number(identity["members"][0].get(y_field))
             add_check(report, "raw_value:" + mark["svg_id"], close(mark.get("y_position"), expected), {"expected": expected, "mapped": mark.get("y_position")})
@@ -258,17 +317,21 @@ def verify_statistics(report, mapping, config, rows):
             if group_field and mark.get("group") is not None:
                 expected_members = [row for row in expected_members if str(row.get(group_field)) == str(mark["group"])]
             add_check(report, "histogram_count:" + mark["svg_id"], mark.get("count") == len(expected_members) and mark.get("y_position") == len(expected_members), {"expected": len(expected_members), "mapped": mark.get("count")})
-    if intent in ("comparison", "trend") and config.get("statistic", "mean") != "identity":
-        represented = set()
+    aggregate_box = intent == "distribution" and selection_chart == "box"
+    if (intent in ("comparison", "trend") and config.get("statistic", "mean") != "identity") or aggregate_box:
+        represented = []
         for mark in mapping["marks"]:
-            if mark["role"] in ("point", "bar", "error_center"):
+            if mark["role"] in ("point", "bar", "error_center", "box"):
                 identity = mark_identity(mark, rows, mapping)
-                if identity: represented.add((identity["x"], identity["group"]))
-        expected_keys = {key for key, count in expected_groups.items() if count}
-        # Each facet has its own marks, so all source groups must be represented exactly once.
-        add_check(report, "aggregate_group_coverage", represented == expected_keys, {"expected": sorted(expected_keys), "actual": sorted(represented)})
-    if intent == "comparison" and not any(mark["role"] in ("point", "bar") for mark in mapping["marks"]):
+                if identity: represented.append((identity["x"], identity["group"]))
+        expected_keys = [key for key, count in expected_groups.items() if count]
+        # Each facet/source aggregate must have exactly one primary mark; box
+        # marks are full primary aggregates, not automatically failed extras.
+        add_check(report, "aggregate_group_coverage", Counter(represented) == Counter(expected_keys), {"expected": sorted(expected_keys), "actual": sorted(represented)})
+    if intent == "comparison" and not any(mark["role"] in ("point", "bar", "box") for mark in mapping["marks"]):
         add_check(report, "comparison_has_primary_marks", False, "No primary comparison marks")
+    if intent == "distribution" and not any(mark["role"] in ("histogram_bin", "box") for mark in mapping["marks"]):
+        add_check(report, "distribution_has_primary_marks", False, "No primary distribution marks")
     report["verified_primary_statistics"] = verified
 
 
@@ -370,7 +433,7 @@ def expected_svg(x, y, axis, geometry_box):
 
 def independent_x(mark, identity, mapping):
     panel = next(item for item in mapping["panels"] if item["panel"] == mark["panel"])
-    if mapping["intent"] in ("comparison",) and identity:
+    if (mapping["intent"] == "comparison" or (mapping["intent"] == "distribution" and mark["role"] == "box")) and identity:
         x_categories = panel["x_categories"]; groups = panel["groups"]
         base = float(x_categories.index(identity["x"]))
         if groups and groups[0] is not None:
@@ -405,6 +468,17 @@ def independent_x(mark, identity, mapping):
     return mark.get("x_position")
 
 
+def svg_font_size_pt(value, unit="px"):
+    """Independent CSS unit conversion: 96 px = 72 pt = 1 inch."""
+    number = float(value)
+    unit = (unit or "px").lower()
+    if unit == "px": return number * 72.0 / 96.0
+    if unit == "pt": return number
+    if unit == "in": return number * 72.0
+    if unit == "mm": return number * 72.0 / 25.4
+    raise ValueError("unsupported SVG font-size unit " + unit)
+
+
 def verify_svg(report, svg_path, mapping, config, rows):
     root = ET.parse(svg_path).getroot()
     axis_map = {axis["panel"]: axis for axis in mapping["axes"]}
@@ -425,16 +499,26 @@ def verify_svg(report, svg_path, mapping, config, rows):
     else:
         add_check(report, "svg_outlined_text_limitation", True, "Glyph paths mode: text search not applicable; font and geometry remain checked.")
     font_sizes = []
+    raw_font_sizes = []
+    font_pattern = re.compile(r"(?:^|;)\s*font-size:\s*([0-9.]+)(px|pt|in|mm)?", re.I)
     for element in root.iter():
-        match = re.search(r"(?:^|;)\s*font-size:\s*([0-9.]+)(?:px|pt)?", element.attrib.get("style", ""))
-        if match: font_sizes.append(float(match.group(1)))
+        match = font_pattern.search(element.attrib.get("style", ""))
+        if match:
+            points = svg_font_size_pt(match.group(1), match.group(2))
+            font_sizes.append(points); raw_font_sizes.append(match.group(1) + (match.group(2) or "px"))
+        attribute = element.attrib.get("font-size")
+        if attribute:
+            attribute_match = re.fullmatch(r"\s*([0-9.]+)(px|pt|in|mm)?\s*", attribute, re.I)
+            if attribute_match:
+                points = svg_font_size_pt(attribute_match.group(1), attribute_match.group(2))
+                font_sizes.append(points); raw_font_sizes.append(attribute)
     minimum = config.get("export", {}).get("min_font_pt", 7)
     if font_sizes:
-        add_check(report, "svg_actual_minimum_font", min(font_sizes) >= minimum - 1e-9, {"actual": min(font_sizes), "required": minimum, "all_sizes": sorted(set(font_sizes))})
+        add_check(report, "svg_actual_minimum_font", min(font_sizes) >= minimum - 1e-3, {"actual_pt": min(font_sizes), "required_pt": minimum, "all_sizes_pt": sorted(set(font_sizes)), "raw_declarations": sorted(set(raw_font_sizes)), "conversion": "px*72/96"})
     elif text_mode == "none":
         add_check(report, "svg_actual_minimum_font", False, "No font-size declarations found in text SVG")
     for mark in mapping["marks"]:
-        if mark["role"] not in ("point", "bar", "raw_point", "scatter_point", "trend_point", "histogram_bin"): continue
+        if mark["role"] not in ("point", "bar", "raw_point", "scatter_point", "trend_point", "histogram_bin", "box"): continue
         element = id_element(root, mark["svg_id"])
         if element is None:
             add_check(report, "svg_id:" + mark["svg_id"], False, "missing"); continue
@@ -444,6 +528,19 @@ def verify_svg(report, svg_path, mapping, config, rows):
             add_check(report, "svg_geometry:" + mark["svg_id"], False, "no path or use anchor"); continue
         identity = mark_identity(mark, rows, mapping)
         x = independent_x(mark, identity, mapping)
+        if mark["role"] == "box":
+            if box is None or anchors or x is None:
+                add_check(report, "svg_box_geometry:" + mark["svg_id"], False, "box patch path or independent grouped x missing"); continue
+            axis = axis_map[mark["panel"]]
+            center = expected_svg(x, mark["median"], axis, geometry_map[mark["panel"]])
+            left = expected_svg(x - mark["width"] / 2, mark["median"], axis, geometry_map[mark["panel"]])
+            right = expected_svg(x + mark["width"] / 2, mark["median"], axis, geometry_map[mark["panel"]])
+            q1 = expected_svg(x, mark["q1"], axis, geometry_map[mark["panel"]])[1]
+            q3 = expected_svg(x, mark["q3"], axis, geometry_map[mark["panel"]])[1]
+            mapped_x = close(mark.get("x_position"), x)
+            passed = mapped_x and abs((box[0]+box[2])/2-center[0]) <= TOL and abs(box[0]-min(left[0],right[0])) <= TOL and abs(box[2]-max(left[0],right[0])) <= TOL and abs(box[1]-min(q1,q3)) <= TOL and abs(box[3]-max(q1,q3)) <= TOL
+            add_check(report, "svg_box_geometry:" + mark["svg_id"], passed, {"actual_box": box, "expected_box": [min(left[0],right[0]),min(q1,q3),max(left[0],right[0]),max(q1,q3)], "independent_x": x, "mapped_x": mark.get("x_position"), "width": mark.get("width"), "tolerance_svg_units": TOL})
+            continue
         expected = expected_svg(x, mark["y_position"], axis_map[mark["panel"]], geometry_map[mark["panel"]])
         if anchors:
             actual = anchors[0]
@@ -509,25 +606,7 @@ def verify_png(report, path, config):
 
 
 def contract_paths(contract, prefix=""):
-    if isinstance(contract, list):
-        result=[]
-        for item in contract:
-            name = item if isinstance(item,str) else item.get("name") or item.get("key") or item.get("field")
-            if name: result.append(prefix+name); result.extend(contract_paths(item,prefix+name+"."))
-        return result
-    if not isinstance(contract,dict): return []
-    if isinstance(contract.get("properties"),dict):
-        result=[]
-        for name,schema in contract["properties"].items(): result.append(prefix+name); result.extend(contract_paths(schema,prefix+name+"."))
-        return result
-    if "fields" in contract: return contract_paths(contract["fields"],prefix)
-    reserved={"title","description","type","required","additionalProperties","$schema","default","enum"}
-    result=[]
-    for name,schema in contract.items():
-        if name in reserved or name.startswith("$"): continue
-        result.append(prefix+name)
-        if isinstance(schema,dict): result.extend(contract_paths(schema,prefix+name+"."))
-    return result
+    return [prefix + item["path"] for item in iter_fields(contract)]
 
 
 def verify_contract(report, run):
@@ -536,14 +615,9 @@ def verify_contract(report, run):
         add_check(report,"result_contract",False,"result.json missing"); return
     result=load_json(result_path); case_path=run/"snapshot"/"case.json"
     if case_path.exists():
-        case=load_json(case_path); missing=[]
-        for path in contract_paths(case.get("output_contract",{})):
-            cursor=result
-            try:
-                for part in path.split("."): cursor=cursor[part]
-            except (KeyError,TypeError): missing.append(path)
-        passed=result.get("case_id")==case.get("case_id") and not missing
-        add_check(report,"result_contract",passed,{"case_id_exact":result.get("case_id")==case.get("case_id"),"missing":missing})
+        case=load_json(case_path)
+        errors=validate_result_contract(case,result)
+        add_check(report,"result_contract",not errors,{"case_id_exact":result.get("case_id")==case.get("case_id"),"declared_paths":contract_paths(case.get("output_contract",{})),"errors":errors})
     else:
         add_check(report,"result_case_snapshot",False,"case snapshot missing; cannot establish original case_id/contract")
 

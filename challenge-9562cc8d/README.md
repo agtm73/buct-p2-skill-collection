@@ -71,23 +71,23 @@ result_contract.py template|validate ...
 
 - 长表：`x`、`y`、`group`、`color` 直接引用原列名。
 - 宽表：`source.format="wide"`，`source.value_columns=[...]`；可用 `id_columns`、`variable_name`、`value_name` 改熔化名。熔化前保留原行，熔化后 `__wide_source_column` 及 `source_cells` 精确映射回宽表列。
-- `column_types` 覆盖自动推断；`datetime_formats` 是允许日期格式的白名单，缺省支持 ISO 日期/时间。不会给无时区时间自行附加时区。
+- `column_types` 覆盖自动推断，且优先于值的“看起来是否数值”；例如显式 `categorical` 的颜色列 `01/02` 会原样保留，不会数值化。`datetime_formats` 是允许日期格式的白名单，缺省支持 ISO 日期/时间。不会给无时区时间自行附加时区。
 - `labels` 改轴标题，`units` 给指定字段单位，`title` 为总标题。未知单位保持未知，不猜测。
 
 ### 清洗口径
 
 - `missing_tokens`：对象，键为原始单元格 token，值为缺失原因。默认空白、`NA`、`N/A`、`NaN`、`null` 仅为通用缺失；`ND`/`<...`/`-999` 必须按字典显式配置。
-- `outlier_fields`：需要 IQR 检查的数值列；未写时对实际 y/color 数值字段检查。`outlier_policy=flag`（默认）保留，`exclude` 是显式排除。
+- `outlier_fields`：需要 IQR 检查的数值列，显式列表优先（空列表表示不检查），每列必须存在且推断/配置类型为 `numeric`，否则明确失败。未写时默认仅检查实际 **y + 数值 x + 数值 color**，不检查无关数值列，也不把这些无关列数值化。多字段按配置/解析顺序依次排除，后续字段的 IQR 只使用仍可入图的行；生成器与独立核验器采用相同口径。`outlier_policy=flag`（默认）保留，`exclude` 是显式排除。
 - `duplicate_policy=keep|keep_first|error`：默认保留并标记完全重复；`duplicate_keys` 可另指定键，冲突键只标记，不擅自去重。
 - `filters`：`{column, op, value}`，支持 `eq/ne/in/not_in/is_null/not_null/gt/ge/lt/le`。规则、命中数与被排除源行完整保存。
 - `category_overflow=facet|top_n|error`，`max_categories=12`。默认分面保留全部；`top_n` 需显式 `top_n`，未画类别另表记录。
 
 ### 图与统计
 
-- `intent=distribution`：直方图；`chart=box` 可改分组箱线。`bins` 可为正整数或显式数值边界。
+- `intent=distribution`：直方图；横轴标题和单位始终来自被测量的 y/value 字段，纵轴为 Count，配置的分类 x/group 不会被错写为测量轴。`chart=box` 可改分组箱线，分组箱体与 comparison 箱线采用相同的水平错位、宽度和系列颜色。`bins` 可为正整数或显式数值边界。
 - `intent=comparison`：自动选均值点；`chart=bar/point/box`。`statistic=mean/median/identity`。`show_raw=true` 可显示确定性的水平错位原始点，不用随机 jitter。
 - `error.type=sd/sem/ci95_normal/none`。若每行已是汇总值，用 `statistic=identity` 和 `error.type=provided`、`provided_lower/provided_upper` 列；两列表示相对中心的非负下/上误差。箱线图与 identity 趋势不套用误差线；这类组合会明确失败，需改选点/柱或聚合趋势，避免图注声称画了实际不存在的误差。
-- `intent=correlation`：散点；`color` 为数值列时产生真实色标和范围，为分类列时做分类编码。 Pearson/Spearman 仅对成对完整记录实算，不做显著性推断。
+- `intent=correlation`：散点；`color` 为数值列时产生真实色标和范围，为分类列时复用分组/分面编码并保留全部类别与行，不产生连续色标。Pearson/Spearman 仅对成对完整记录实算，不做显著性推断。
 - `intent=trend`：日期或有序数值 x，数值 y；按 x 稳定排序，缺失不插值。`statistic=identity` 保留每行，否则按 x/group 聚合，可配误差。
 - `significance` 仅登记外部已给的 p 值与比较端点。分组形式 `{x,group1,group2,p_value,label}`；无分组形式 `{x1,x2,p_value,label}`。引擎不自动做假设检验。
 - `scale_bar={axis,value,unit,label}` 只按明确输入绘制；对数轴不支持数据长度比例尺，会失败。
@@ -95,11 +95,13 @@ result_contract.py template|validate ...
 
 ### 导出与可读性
 
-`export` 支持 `width_mm`（默认 89）、`height_mm`、`dpi`（默认且最低 300）、`min_font_pt`（默认 7，最低 6）、`font_family`、`svg_fonttype`（none/path）、`color_map`（连续色标，默认 viridis）。输出使用固定元数据、固定哈希盐和确定性类别/形状顺序；不在核心产物写当前时间或机器绝对路径。
+`export` 支持 `width_mm`（默认 89）、`height_mm`、`dpi`（默认且最低 300）、`min_font_pt`（默认 7，最低 6）、`font_family`、`svg_fonttype`（none/path）、`color_map`（连续色标，默认 viridis）。Matplotlib 写出的 CSS `px` 按 `1px=72/96pt` 解释；生成器把所有 Matplotlib/显式面板字号按 `96/72` 缩放后导出，因此 7pt 文本实际序列化为约 9.333px，而非只有 5.25pt 的 7px。内部与独立报告均读取实际 SVG 单位并换算后检查物理字号。输出使用固定元数据、固定哈希盐和确定性类别/形状顺序；不在核心产物写当前时间或机器绝对路径。
 
 ## 输出与独立核验
 
-`element_map.json` 中每个 mark 含 `svg_id`、panel、角色、源行和值；轴含实际刻度/范围。`verify.py` 不导入生成器，重新读取源数据，重算比较统计/趋势/直方图/散点关系，解析 SVG XML 的文本、路径/use 几何，并从轴脊位置反算期望坐标。PNG 用 Pillow 读取像素尺寸与 DPI 元数据。只有数值、映射、几何和导出规格一致才通过。
+`element_map.json` 中每个 mark 含 `svg_id`、panel、角色、源行和值；轴含实际刻度/范围。`verify.py` 不导入生成器，重新读取源数据，重算比较统计/趋势/直方图/散点关系，解析 SVG XML 的文本、路径/use 几何，并从轴脊位置反算期望坐标。comparison 与 distribution 的箱体都会独立核对源行身份、n/min/q1/median/q3/max、按类别与系列推导的错位 x，以及 SVG 箱体的 x 范围、宽度和 q1/q3 几何；箱线是合法主图元，不会被覆盖检查误判为缺少主图。PNG 用 Pillow 读取像素尺寸与 DPI 元数据。只有数值、映射、几何和导出规格一致才通过。
+
+`result_contract.py` 与生成器/核验器共享描述符安全的契约遍历：支持字段描述符列表、嵌套 `properties/fields` 和数组 `items`，不会把 `name/key/type/description/items/required` 等元数据误当结果字段。数组子字段用 `figures[].svg` 这类只用于校验的路径表示。所有声明字段均须保留，声明类型会实际检查；成功结果不得含必需字段的 null/占位值，诚实的 failed/partial 数值结果可用 null 表示不可得。
 
 管线默认通过独立子进程把核验报告写入输出目录并在最终结果中引用；外部复验可另写工作目录，不能覆盖已有报告。第二次运行须换全新输出目录；比较核心文件 SHA-256。失败、异常、限制见 `run_log.json` 和 `result.json`，不能用成功状态掩盖。
 

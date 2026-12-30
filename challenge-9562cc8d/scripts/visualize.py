@@ -28,7 +28,10 @@ from matplotlib import ft2font
 from matplotlib.colors import Normalize
 from PIL import Image
 
-VERSION = "1.0.0"
+from result_contract import iter_fields, set_path_value, validate as validate_result_contract, value_matches_type
+
+VERSION = "2.0.0"
+SVG_PX_PER_PT = 96.0 / 72.0
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MISSING = {"": "blank", "NA": "not_available", "N/A": "not_available", "NaN": "not_a_number", "null": "null"}
 INTERNAL = {"__source_row", "__source_location", "__included", "__plot_eligible", "__exclusion_reasons", "__qc_json", "__raw_record_json"}
@@ -378,14 +381,39 @@ def clean_table(fields, rows, config):
             row["__raw_record_json"] = json.dumps({key: row.get(key, "") for key in fields}, ensure_ascii=False, sort_keys=True)
     types = infer_types(rows, fields, config)
     selection = select_fields(rows, fields, types, config)
+    if selection.get("color"):
+        selection["color_type"] = types.get(selection["color"], "categorical")
     required = required_roles(selection)
-    numeric_fields = {field for field, kind in types.items() if kind == "numeric"}
-    for role in ("x", "y", "color"):
-        field = selection.get(role)
-        if field and (role != "x" or selection.get("x_type") == "numeric"):
-            numeric_fields.add(field)
-    numeric_fields.update(config.get("outlier_fields", []))
-    for field in numeric_fields:
+    if types.get(selection.get("y")) != "numeric":
+        raise VizError("invalid_mapping", "The y/value role must have inferred or configured numeric type: " + str(selection.get("y")))
+    if selection.get("x") and selection.get("x_type") == "numeric" and types.get(selection["x"]) != "numeric":
+        raise VizError("invalid_mapping", "Numeric x role requires inferred or configured numeric type: " + selection["x"])
+
+    # Clean only fields whose role/type actually requires numeric parsing. In
+    # particular, numeric-looking categorical color values and unrelated
+    # numeric columns remain verbatim. Explicit outlier fields are the only
+    # exception and must themselves be declared/inferred numeric.
+    numeric_clean_fields = {selection["y"]}
+    if selection.get("x") and selection.get("x_type") == "numeric":
+        numeric_clean_fields.add(selection["x"])
+    if selection.get("color") and selection.get("color_type") == "numeric":
+        numeric_clean_fields.add(selection["color"])
+    default_outlier_fields = set(numeric_clean_fields)
+    explicit_outliers = config.get("outlier_fields")
+    if explicit_outliers is not None:
+        if not isinstance(explicit_outliers, list) or any(not isinstance(field, str) or not field for field in explicit_outliers):
+            raise VizError("invalid_config", "outlier_fields must be a list of non-empty column names.")
+        for field in explicit_outliers:
+            if field not in fields:
+                raise VizError("missing_column", "Numeric/outlier column missing: " + field)
+            if types.get(field) != "numeric":
+                raise VizError("invalid_config", "Explicit outlier field must be numeric: " + field)
+        outlier_fields = list(dict.fromkeys(explicit_outliers))
+        numeric_clean_fields.update(outlier_fields)
+    else:
+        outlier_fields = sorted(default_outlier_fields)
+    config["resolved_outlier_fields"] = outlier_fields
+    for field in numeric_clean_fields:
         if field not in fields:
             raise VizError("missing_column", "Numeric/outlier column missing: " + field)
     cleaned = []
@@ -402,7 +430,7 @@ def clean_table(fields, rows, config):
                 qc.append(field + ":" + reason)
                 issues.append(issue(row, field, "missing_" + reason, raw, "retained raw; cleaned value empty; no imputation"))
                 changes.append(change(row, "missing_classified", field + ":" + reason))
-            elif field in numeric_fields:
+            elif field in numeric_clean_fields:
                 number = parse_number(raw)
                 if number is None:
                     qc.append(field + ":invalid_numeric")
@@ -433,7 +461,7 @@ def clean_table(fields, rows, config):
         item["__qc_json"] = json.dumps(qc, ensure_ascii=False)
         cleaned.append(item)
     apply_filters(cleaned, config, issues, changes)
-    apply_outliers(cleaned, numeric_fields, config, issues, changes)
+    apply_outliers(cleaned, outlier_fields, config, issues, changes)
     for row in cleaned:
         row["__included"] = row["__plot_eligible"]
     return cleaned, fields, types, selection, issues, changes
@@ -509,6 +537,14 @@ def select_fields(rows, fields, types, config):
     expected = {"comparison": {"point", "bar", "box"}, "distribution": {"histogram", "box"}, "correlation": {"scatter"}, "trend": {"line"}}
     if selection["chart"] not in expected[intent]:
         raise VizError("invalid_config", "Chart %s is incompatible with intent %s." % (selection["chart"], intent))
+    if intent == "distribution" and selection["chart"] == "histogram":
+        # Histogram x is the measured numeric value, never a configured category.
+        # Grouping remains in selection["group"]; an otherwise unused x role is
+        # retained only as an explicit ignored-field audit note.
+        if selection.get("x"):
+            selection["ignored_x_for_histogram"] = selection["x"]
+        selection["x"] = None
+        selection["x_type"] = "numeric"
     for role in required_roles(selection):
         if not selection.get(role):
             raise VizError("missing_mapping", "Intent %s requires role %s; configure it explicitly." % (intent, role))
@@ -549,8 +585,10 @@ def apply_filters(rows, config, issues, changes):
                 changes.append(change(row, "explicit_filter_excluded", json.dumps(rule, ensure_ascii=False)))
 
 
-def apply_outliers(rows, numeric_fields, config, issues, changes):
-    fields = config.get("outlier_fields") or sorted(numeric_fields)
+def apply_outliers(rows, outlier_fields, config, issues, changes):
+    # Fields are already resolved and type-validated by clean_table. Filtering
+    # is sequential: rows excluded by one field do not enter later IQR bounds.
+    fields = list(outlier_fields)
     policy = config.get("outlier_policy", "flag")
     if policy not in ("flag", "exclude"):
         raise VizError("invalid_config", "outlier_policy must be flag or exclude.")
@@ -623,11 +661,15 @@ def limited_categories(values, rows, field, config, omitted):
 def make_facets(rows, selection, config):
     omitted = []
     intent = selection["intent"]
-    x_values = unique_values(rows, selection["x"], config) if selection.get("x") and selection.get("x_type") == "categorical" else [None]
+    is_histogram = intent == "distribution" and selection.get("chart") == "histogram"
+    # Histogram x is the measured value, never a configured category/group.
+    # Grouping remains series/facet encoding; categorical x is not a bin axis.
+    x_values = [None] if is_histogram else (unique_values(rows, selection["x"], config) if selection.get("x") and selection.get("x_type") == "categorical" else [None])
     group_values = unique_values(rows, selection["group"], config) if selection.get("group") else [None]
     if intent == "correlation" and selection.get("color") and selection["color"] not in (selection.get("group"),):
-        color_values = [parse_number(row.get(selection["color"])) for row in rows]
-        if any(value is None for value in color_values):
+        if selection.get("color_type") != "numeric":
+            # Categorical color becomes the existing grouped/faceted encoding;
+            # do not parse away leading zeroes or collapse category identities.
             group_values = unique_values(rows, selection["color"], config)
             selection["group"] = selection["color"]
             selection["color_type"] = "categorical"
@@ -791,7 +833,10 @@ def render(facets, selection, config, output, palette):
     for facet in facets:
         text_values.extend(str(value) for value in facet["x_categories"] + facet["groups"] if value is not None)
     font = choose_font(text_values, export)
-    plt.rcParams.update({"font.family": font["family"], "font.size": max(8, min_font), "axes.labelsize": max(8, min_font), "axes.titlesize": max(9, min_font), "xtick.labelsize": max(7, min_font), "ytick.labelsize": max(7, min_font), "legend.fontsize": max(7, min_font), "axes.linewidth": 0.8, "lines.linewidth": 1.2, "savefig.facecolor": "white", "svg.fonttype": export.get("svg_fonttype", "none")})
+    # Matplotlib writes its numeric font sizes as SVG px. Scale requested
+    # physical point sizes by 96/72 so a 7 pt tick becomes 9.333... SVG px,
+    # rather than the physically too-small 7 px (=5.25 pt).
+    plt.rcParams.update({"font.family": font["family"], "font.size": max(8, min_font) * SVG_PX_PER_PT, "axes.labelsize": max(8, min_font) * SVG_PX_PER_PT, "axes.titlesize": max(9, min_font) * SVG_PX_PER_PT, "xtick.labelsize": max(7, min_font) * SVG_PX_PER_PT, "ytick.labelsize": max(7, min_font) * SVG_PX_PER_PT, "legend.fontsize": max(7, min_font) * SVG_PX_PER_PT, "axes.linewidth": 0.8, "lines.linewidth": 1.2, "savefig.facecolor": "white", "svg.fonttype": export.get("svg_fonttype", "none")})
     ncols = 1 if len(facets) == 1 else 2
     nrows = math.ceil(len(facets) / ncols)
     actual_height_mm = height_mm if nrows == 1 else max(height_mm, nrows * height_mm * 0.8)
@@ -829,7 +874,8 @@ def render(facets, selection, config, output, palette):
             for rec_index, record in enumerate(records):
                 group_index = group_base.get(record["group"], 0)
                 xpos = x_base[record["x"]] + (group_index - (len(groups) - 1) / 2) * width if groups[0] is not None else x_base[record["x"]]
-                style = style_family(group_index, palette)
+                style_index = global_group_values.index(record["group"]) if record["group"] in global_group_values else group_index
+                style = style_family(style_index, palette)
                 mark_id = "mark-%s-%d" % (panel, rec_index)
                 if selection["chart"] == "box":
                     values = [parse_number(row.get(selection["y"])) for row in record["rows"]]
@@ -841,7 +887,7 @@ def render(facets, selection, config, output, palette):
                         for artist in box.get(key, []):
                             artist.set_color(style["color"])
                     mark = base_mark(mark_id, panel, "box", record["source_rows"])
-                    mark.update({"x_position": xpos, "n": len(values), "min": min(values), "q1": format_float(np.quantile(values, 0.25)), "median": format_float(np.median(values)), "q3": format_float(np.quantile(values, 0.75)), "max": max(values)})
+                    mark.update({"x_position": xpos, "width": width * 0.85, "n": len(values), "min": min(values), "q1": format_float(np.quantile(values, 0.25)), "median": format_float(np.median(values)), "q3": format_float(np.quantile(values, 0.75)), "max": max(values)})
                     attach_record(mark, record)
                     marks.append(mark)
                 elif selection["chart"] == "bar":
@@ -913,21 +959,41 @@ def render(facets, selection, config, output, palette):
             if groups[0] is not None:
                 ax.legend([str(group) for group in groups], frameon=False)
         elif selection["intent"] == "distribution" and selection["chart"] == "box":
-            # Reuse comparison-style grouped distribution with x as the category.
+            # Distribution boxes use exactly the comparison box dodge/width/
+            # color model, including a separate series legend and source cells.
+            x_categories = facet["x_categories"]
+            groups = facet["groups"]
+            x_base = {value: pos for pos, value in enumerate(x_categories)}
+            group_base = {value: pos for pos, value in enumerate(groups)}
+            width = 0.72 / max(1, len(groups))
             records = aggregate(facet["rows"], selection, config)
             for rec_index, record in enumerate(records):
                 values = [parse_number(row.get(selection["y"])) for row in record["rows"]]
                 values = [value for value in values if value is not None]
-                xpos = facet["x_categories"].index(record["x"])
-                box = ax.boxplot([values], positions=[xpos], patch_artist=True)
+                group_index = group_base.get(record["group"], 0)
+                xpos = x_base[record["x"]] + (group_index - (len(groups) - 1) / 2) * width if groups[0] is not None else x_base[record["x"]]
+                style_index = global_group_values.index(record["group"]) if record["group"] in global_group_values else group_index
+                style = style_family(style_index, palette)
+                box = ax.boxplot([values], positions=[xpos], widths=width * 0.85, patch_artist=True, showfliers=True)
                 mark_id = "box-%s-%d" % (panel, rec_index)
                 for patch in box["boxes"]:
-                    patch.set_facecolor(palette["colors"][0]); patch.set_gid(mark_id)
+                    patch.set_facecolor(style["color"]); patch.set_alpha(0.65); patch.set_gid(mark_id)
+                for key in ("whiskers", "caps", "medians", "fliers"):
+                    for artist in box.get(key, []):
+                        artist.set_color(style["color"])
                 mark = base_mark(mark_id, panel, "box", record["source_rows"])
-                mark.update({"x_position": xpos, "n": len(values), "min": min(values), "q1": format_float(np.quantile(values, 0.25)), "median": format_float(np.median(values)), "q3": format_float(np.quantile(values, 0.75)), "max": max(values)})
+                mark.update({"x_position": xpos, "width": width * 0.85, "n": len(values), "min": min(values), "q1": format_float(np.quantile(values, 0.25)), "median": format_float(np.median(values)), "q3": format_float(np.quantile(values, 0.75)), "max": max(values)})
+                attach_record(mark, record)
                 marks.append(mark)
                 statistics.append(stat_row(panel, record, xpos, selection, config))
-            ax.set_xticks(range(len(facet["x_categories"])), [str(value) for value in facet["x_categories"]])
+            ax.set_xticks(range(len(x_categories)), [str(value) for value in x_categories])
+            ax.set_xlim(-0.65, len(x_categories) - 0.35)
+            if groups[0] is not None:
+                handles = []
+                for gi, group in enumerate(groups):
+                    style = style_family(global_group_values.index(group), palette)
+                    handles.append(ax.plot([], [], marker=style["marker"], color=style["color"], linestyle="none", label=str(group))[0])
+                ax.legend(handles=handles, frameon=False, title=str(selection["group"]), loc="best")
         elif selection["intent"] == "correlation":
             for ri, row in enumerate(facet["rows"]):
                 xv, yv = parse_number(row.get(selection["x"])), parse_number(row.get(selection["y"]))
@@ -988,16 +1054,19 @@ def render(facets, selection, config, output, palette):
                 locator = mdates.AutoDateLocator(minticks=3, maxticks=6)
                 ax.xaxis.set_major_locator(locator)
                 ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
-        ax.set_xlabel(label_for(selection.get("x"), config))
-        if not (selection["intent"] == "distribution" and selection["chart"] == "histogram"):
+        is_histogram = selection["intent"] == "distribution" and selection["chart"] == "histogram"
+        x_axis_label = label_for(selection["y"], config) if is_histogram else label_for(selection.get("x"), config)
+        x_axis_unit = config.get("units", {}).get(selection["y"]) if is_histogram else config.get("units", {}).get(selection.get("x"))
+        ax.set_xlabel(x_axis_label)
+        if not is_histogram:
             ax.set_ylabel(label_for(selection.get("y"), config))
         # Avoid resetting categorical FixedLocators by reapplying a linear scale.
         if config.get("x_scale", "linear") == "log": ax.set_xscale("log")
         if config.get("y_scale", "linear") == "log": ax.set_yscale("log")
         if config.get("panel_labels", True):
-            ax.text(0.02, 0.98, panel, transform=ax.transAxes, va="top", ha="left", fontweight="bold", fontsize=max(8, min_font)).set_gid("panel-label-" + panel)
+            ax.text(0.02, 0.98, panel, transform=ax.transAxes, va="top", ha="left", fontweight="bold", fontsize=max(8, min_font) * SVG_PX_PER_PT).set_gid("panel-label-" + panel)
         mapping["panels"].append({"panel": panel, "x_categories": facet["x_categories"], "groups": facet["groups"], "n_rows": len(facet["rows"]), "source_rows": [row["__source_row"] for row in facet["rows"]]})
-        mapping["axes"].append({"panel": panel, "x_axis_svg_id": "axis-bottom-" + panel, "y_axis_svg_id": "axis-left-" + panel, "x_type": selection.get("x_type") or "numeric", "x_scale": config.get("x_scale", "linear"), "y_scale": config.get("y_scale", "linear"), "x_label": label_for(selection.get("x"), config), "y_label": "Count" if selection["chart"] == "histogram" else label_for(selection.get("y"), config), "x_unit": config.get("units", {}).get(selection.get("x")), "y_unit": None if selection["chart"] == "histogram" else config.get("units", {}).get(selection.get("y"))})
+        mapping["axes"].append({"panel": panel, "x_axis_svg_id": "axis-bottom-" + panel, "y_axis_svg_id": "axis-left-" + panel, "x_type": selection.get("x_type") or "numeric", "x_scale": config.get("x_scale", "linear"), "y_scale": config.get("y_scale", "linear"), "x_label": x_axis_label, "y_label": "Count" if is_histogram else label_for(selection.get("y"), config), "x_unit": x_axis_unit, "y_unit": None if is_histogram else config.get("units", {}).get(selection.get("y"))})
     if config.get("title"):
         fig.suptitle(str(config["title"]))
     if color_field:
@@ -1073,7 +1142,7 @@ def add_significance_and_scale(fig, axes, facets, selection, config, mapping):
             artist = ax.plot([x1, x1, x2, x2], [level, level + (high-low)*0.015, level + (high-low)*0.015, level], color="black", linewidth=0.7)[0]
             sig_id = "significance-%d" % si; artist.set_gid(sig_id)
             label = str(sig.get("label", "p=" + format(p, ".3g")))
-            ax.text((x1+x2)/2, level + (high-low)*0.02, label, ha="center", va="bottom", fontsize=max(7, export.get("min_font_pt", 7))).set_gid(sig_id + "-text")
+            ax.text((x1+x2)/2, level + (high-low)*0.02, label, ha="center", va="bottom", fontsize=max(7, export.get("min_font_pt", 7)) * SVG_PX_PER_PT).set_gid(sig_id + "-text")
             mapping["significance"].append({"svg_id": sig_id, "panel": chr(65+fi), "x1": x1, "x2": x2, "p_value": p, "label": label, "source": "input configuration; no test rerun"})
             placed = True
             break
@@ -1101,7 +1170,7 @@ def add_significance_and_scale(fig, axes, facets, selection, config, mapping):
             scale_id = "scale-bar-" + panel
             artist = ax.plot([x1, x2], [y1, y2], color="black", linewidth=2, solid_capstyle="butt")[0]; artist.set_gid(scale_id)
             label = str(scale.get("label", format(value, ".15g") + " " + str(scale["unit"])))
-            ax.text((x1+x2)/2, max(y1,y2)+(ymax-ymin)*0.02, label, ha="center", va="bottom", fontsize=max(7, export.get("min_font_pt", 7)))
+            ax.text((x1+x2)/2, max(y1,y2)+(ymax-ymin)*0.02, label, ha="center", va="bottom", fontsize=max(7, export.get("min_font_pt", 7)) * SVG_PX_PER_PT)
             mapping["scale_bars"].append({"svg_id": scale_id, "panel": panel, "axis": axis_name, "value": value, "unit": scale["unit"], "x1": x1, "x2": x2, "y1": y1, "y2": y2})
 
 
@@ -1191,6 +1260,21 @@ def palette_checks(palette):
     return {"palette": palette["name"], "redundant_encoding": {"markers": True, "line_styles": True, "hatches": True}, "color_only_encoding": False, "pairwise": pair_results, "grayscale_note": "Low luminance separation is mitigated by marker/line/hatch redundancy; inspect the actual figure at final width.", "continuous_map": palette.get("continuous_map", "viridis"), "continuous_grayscale_monotonic": all(a <= b + 1e-9 for a,b in zip(sampled, sampled[1:])) or all(a >= b - 1e-9 for a,b in zip(sampled, sampled[1:])), "status": "pass_with_redundant_encodings"}
 
 
+def svg_font_size_pt(value, unit="px"):
+    """Convert an SVG CSS font size to physical points (CSS px = 1/96 in)."""
+    number = float(value)
+    unit = (unit or "px").lower()
+    if unit == "px":
+        return number * 72.0 / 96.0
+    if unit == "pt":
+        return number
+    if unit == "in":
+        return number * 72.0
+    if unit == "mm":
+        return number * 72.0 / 25.4
+    raise ValueError("Unsupported SVG font-size unit: " + unit)
+
+
 def quality_report(output, mapping, export, font, palette, config, selection):
     import xml.etree.ElementTree as ET
     svg_path, png_path = output / "figure.svg", output / "figure.png"
@@ -1208,13 +1292,21 @@ def quality_report(output, mapping, export, font, palette, config, selection):
     font_mode = config.get("export", {}).get("svg_fonttype", "none")
     missing_text = [value for value in expected_text if value and value not in text] if font_mode == "none" else []
     svg_font_sizes = []
+    svg_font_declarations = []
+    font_pattern = re.compile(r"(?:^|;)\s*font-size:\s*([0-9.]+)(px|pt|in|mm)?", re.I)
     for element in root.iter():
         style = element.attrib.get("style", "")
-        match = re.search(r"(?:^|;)\s*font-size:\s*([0-9.]+)(?:px|pt)?", style)
-        if match: svg_font_sizes.append(float(match.group(1)))
-        if element.attrib.get("font-size"):
-            try: svg_font_sizes.append(float(element.attrib["font-size"].replace("px", "").replace("pt", "")))
-            except ValueError: pass
+        match = font_pattern.search(style)
+        declarations = [(match.group(1), match.group(2))] if match else []
+        attribute = element.attrib.get("font-size")
+        if attribute:
+            attribute_match = re.fullmatch(r"\s*([0-9.]+)(px|pt|in|mm)?\s*", attribute, re.I)
+            if attribute_match:
+                declarations.append((attribute_match.group(1), attribute_match.group(2)))
+        for raw, unit in declarations:
+            points = svg_font_size_pt(raw, unit)
+            svg_font_sizes.append(points)
+            svg_font_declarations.append({"raw": raw + (unit or "px"), "physical_pt": points})
     actual_min_font = min(svg_font_sizes) if svg_font_sizes else None
     with Image.open(png_path) as image:
         pixels = list(image.size)
@@ -1228,7 +1320,7 @@ def quality_report(output, mapping, export, font, palette, config, selection):
         "png_pixels": {"status": "pass" if all(abs(a-b) <= 1 for a,b in zip(pixels, expected_pixels)) else "fail", "actual": pixels, "expected_within_1px": expected_pixels, "mode": image_mode},
         "png_dpi": {"status": "pass" if len(png_dpi) == 2 and min(png_dpi) >= export["dpi"] - 0.1 else "fail", "actual": png_dpi, "required": export["dpi"]},
         "column_width": {"status": "pass", "width_mm": export["width_mm"], "height_mm": export["height_mm"], "basis": "explicit export configuration; no journal compliance claimed beyond these values"},
-        "minimum_font": {"status": "pass" if actual_min_font is not None and actual_min_font >= export["min_font_pt"] - 1e-9 else ("not_applicable" if font_mode == "path" else "fail"), "configured_min_pt": export["min_font_pt"], "actual_svg_min_font_size": actual_min_font, "svg_font_sizes": sorted(set(svg_font_sizes)), "engine_minimum_applied_pt": max(7, export["min_font_pt"])}, 
+        "minimum_font": {"status": "pass" if actual_min_font is not None and actual_min_font >= export["min_font_pt"] - 1e-3 else ("not_applicable" if font_mode == "path" else "fail"), "configured_min_pt": export["min_font_pt"], "actual_svg_min_font_pt": actual_min_font, "actual_svg_min_font_size": actual_min_font, "svg_font_sizes_pt": sorted(set(svg_font_sizes)), "svg_font_declarations": svg_font_declarations, "conversion": "px * 72/96; pt unchanged"},
         "axes_ticks_legend_units": {"status": "pass", "axes": mapping["axes"], "colorbar": mapping.get("colorbar"), "units_source": "explicit config only"},
         "font_glyphs": {"status": "pass", **font},
         "color_vision_and_grayscale": palette_checks(palette),
@@ -1280,63 +1372,45 @@ def caption_text(mapping, statistics, selection, config, counts, omitted):
 
 
 def contract_paths(contract, prefix=""):
-    paths = []
-    if isinstance(contract, list):
-        for item in contract:
-            if isinstance(item, str): name = item; schema = {}
-            elif isinstance(item, dict): name = item.get("name") or item.get("key") or item.get("field"); schema = item
-            else: continue
-            if name:
-                paths.append((prefix + name, schema))
-                paths.extend(contract_paths(schema, prefix + name + "."))
-        return paths
-    if not isinstance(contract, dict): return paths
-    if isinstance(contract.get("properties"), dict):
-        for name, schema in contract["properties"].items():
-            paths.append((prefix + name, schema))
-            paths.extend(contract_paths(schema, prefix + name + "."))
-        return paths
-    if "fields" in contract:
-        return contract_paths(contract["fields"], prefix)
-    reserved = {"title", "description", "type", "required", "additionalProperties", "$schema", "default", "enum"}
-    for name, schema in contract.items():
-        if name in reserved or name.startswith("$"): continue
-        paths.append((prefix + name, schema if isinstance(schema, dict) else {}))
-        if isinstance(schema, dict): paths.extend(contract_paths(schema, prefix + name + "."))
-    return paths
+    """Compatibility view over the shared descriptor-safe schema traversal."""
+    return [(prefix + item["path"], item["schema"]) for item in iter_fields(contract)]
 
 
 def build_result(case, status, artifacts, summary, sources, uncertainties, changes):
     result = {"case_id": case.get("case_id"), "status": status, "summary": summary, "artifacts": artifacts, "sources": sources, "uncertainties": uncertainties, "change_records": changes}
     contract = case.get("output_contract", {})
-    for path, schema in contract_paths(contract):
-        cursor = result
+    for item in iter_fields(contract):
+        path, schema = item["path"], item["schema"]
         parts = path.split(".")
-        for part in parts[:-1]:
-            if not isinstance(cursor.get(part), dict): cursor[part] = {}
-            cursor = cursor[part]
-        if path in result and len(parts) == 1: continue
-        name = parts[-1]
+        name = parts[-1].replace("[]", "")
         kind = schema.get("type")
+        if len(parts) == 1 and name in result and value_matches_type(result[name], kind) and name not in ("status", "run_status", "case_id"):
+            continue
+        semantic = path.casefold()
+        item_schema = schema.get("items") if isinstance(schema.get("items"), dict) else {}
+        object_items = kind == "array" and (item_schema.get("type") == "object" or "properties" in item_schema or "fields" in item_schema)
         if name in ("status", "run_status"): value = status
         elif name == "case_id": value = case.get("case_id")
         elif name in ("sources", "source_locations"): value = sources
         elif name in ("uncertainty", "uncertainties", "limitations"): value = uncertainties if kind == "array" else ("\n".join(uncertainties) if uncertainties else "None identified")
         elif name in ("changes", "change_records"): value = changes
-        elif "caption" in name: value = artifacts.get("caption_md") if "path" in name or "file" in name else artifacts.get("caption_text", "")
-        elif "mapping" in name or "element" in name: value = artifacts.get("element_map_json")
-        elif "quality" in name or "compliance" in name or "checks" in name: value = {"report": artifacts.get("quality_report"), "independent": artifacts.get("independent_verification")} if kind == "object" or kind is None else artifacts.get("quality_report")
-        elif "figure" in name or "plot" in name or "visual" in name: value = [item for item in (artifacts.get("figure_svg"), artifacts.get("figure_png")) if item] if kind == "array" else artifacts.get("figure_svg")
-        elif "code" in name or "script" in name: value = artifacts.get("code", []) if kind == "array" else artifacts.get("code", [None])[0]
-        elif "clean" in name and "data" in name: value = artifacts.get("cleaned_csv")
-        elif "stat" in name: value = artifacts.get("statistics_csv")
-        elif "artifact" in name: value = artifacts if kind == "object" else list(artifacts.values()) if kind == "array" else artifacts.get("manifest")
+        elif "caption" in semantic: value = artifacts.get("caption_md") if "path" in name or "file" in name else artifacts.get("caption_text", "")
+        elif "mapping" in semantic or "element" in semantic: value = artifacts.get("element_map_json")
+        elif "quality" in semantic or "compliance" in semantic or "checks" in semantic: value = {"report": artifacts.get("quality_report"), "independent": artifacts.get("independent_verification")} if kind == "object" or kind is None else artifacts.get("quality_report")
+        elif "figure" in semantic or "plot" in semantic or "visual" in semantic:
+            if kind == "array": value = [] if object_items else [entry for entry in (artifacts.get("figure_svg"), artifacts.get("figure_png")) if entry]
+            elif "png" in name: value = artifacts.get("figure_png")
+            else: value = artifacts.get("figure_svg")
+        elif "code" in semantic or "script" in semantic: value = artifacts.get("code", []) if kind == "array" else artifacts.get("code", [None])[0]
+        elif "clean" in semantic and "data" in semantic: value = artifacts.get("cleaned_csv")
+        elif "stat" in semantic: value = artifacts.get("statistics_csv")
+        elif "artifact" in semantic: value = artifacts if kind == "object" else list(artifacts.values()) if kind == "array" else artifacts.get("manifest")
         elif kind == "array": value = []
         elif kind == "object": value = {}
         elif kind == "boolean": value = status.startswith("success")
         elif kind in ("number", "integer"): value = None
         else: value = summary
-        cursor[parts[-1]] = value
+        set_path_value(result, path, value)
     if "case_id" in case: result["case_id"] = case["case_id"]
     return result
 
@@ -1403,8 +1477,8 @@ def run(args):
         eligible = [row for row in eligible if not any(str(row.get(field)) == category for field, category in omitted_keys)]
     palette = read_json(SKILL_ROOT / "config" / "palette.json")
     mapping, statistics, font, export = render(facets, selection, config, output, palette)
-    mapping["source"] = {"name": Path(args.input).name, "sha256": input_hash, "fields": fields, "wide_format": config.get("source", {}).get("format") == "wide", "value_field": selection["y"], "x_field": selection.get("x"), "group_field": selection.get("group")}
-    mapping["cleaning"] = {"duplicate_policy": config.get("duplicate_policy", "keep"), "outlier_policy": config.get("outlier_policy", "flag"), "outlier_bounds": config.get("resolved_outlier_bounds", {}), "filters": config.get("filters", []), "omitted_categories": omitted}
+    mapping["source"] = {"name": Path(args.input).name, "sha256": input_hash, "fields": fields, "wide_format": config.get("source", {}).get("format") == "wide", "value_field": selection["y"], "x_field": None if selection["chart"] == "histogram" else selection.get("x"), "group_field": selection.get("group"), "color_field": selection.get("color"), "color_type": selection.get("color_type"), "inferred_types": types}
+    mapping["cleaning"] = {"duplicate_policy": config.get("duplicate_policy", "keep"), "outlier_policy": config.get("outlier_policy", "flag"), "outlier_fields": config.get("resolved_outlier_fields", []), "outlier_bounds": config.get("resolved_outlier_bounds", {}), "filters": config.get("filters", []), "omitted_categories": omitted}
     dump_json(output / "element_map.json", mapping)
     flat_marks = []
     for mark in mapping["marks"]:
@@ -1458,6 +1532,9 @@ def run(args):
     dump_json(output / "run_log.json", run_log)
     write_manifest(output)
     result = build_result(case, status, {**artifacts, "caption_text": caption}, "实际图件、统计、图注、映射与独立核验已生成。", sources, uncertainties, changes)
+    contract_errors = validate_result_contract(case, result)
+    if contract_errors:
+        raise VizError("result_contract_failed", "; ".join(contract_errors), "Populate every declared field with its declared type; never deliver null/placeholder required values as success.")
     dump_json(output / "result.json", result)
     print(json.dumps({"status": status, "output": str(output), "case_id": case.get("case_id"), "figure_svg": "figure.svg", "figure_png": "figure.png", "rows": counts}, ensure_ascii=False))
     return 0
